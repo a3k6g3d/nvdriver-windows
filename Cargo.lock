@@ -12,3 +12,7 @@ version = "0.1.0"
 dependencies = [
  "nv-win-abi",
 ]
+
+[[package]]
+name = "xtask"
+version = "0.1.0"

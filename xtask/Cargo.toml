@@ -1,0 +1,13 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Zero-dependency build tooling: hand-rolled SHA-256/384, raw inflate, PE32+
+# reader, and the kernel hygiene gate keep the toolchain fully offline and
+# free of third-party crates (clean-room policy).
+
+[lints]
+workspace = true

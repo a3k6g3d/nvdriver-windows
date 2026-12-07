@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src/common/abi", "src/nvidia"]
+members = ["src/common/abi", "src/nvidia", "xtask"]
 exclude = ["kernel-wddm", "tools/live_wire_probe"]
 
 [workspace.package]

@@ -49,10 +49,10 @@ try {
         powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $RepoRoot "tools\build_sys.ps1")
     }
 
-    Invoke-Step "6/6 PE32+ kernel hygiene gate + gate self-tests" {
-        python (Join-Path $RepoRoot "tools\check_kernel_module.py") (Join-Path $RepoRoot "target\wddm\nvdriver_wddm.sys")
+    Invoke-Step "6/6 PE32+ kernel hygiene gate + gate self-tests (Rust xtask)" {
+        cargo run -q -p xtask -- gate (Join-Path $RepoRoot "target\wddm\nvdriver_wddm.sys")
         if ($LASTEXITCODE -ne 0) { return }
-        python (Join-Path $RepoRoot "tests\kernel-module-gate\test_pe_gate_cases.py") -v
+        cargo test -q -p xtask
     }
 
     Write-Output "=== ALL 6/6 VALIDATION GATES PASSED ==="
