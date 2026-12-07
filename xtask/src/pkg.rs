@@ -192,7 +192,7 @@ pub fn run(opts: &PackageOptions) -> Result<(), String> {
         let cat = opts.out_dir.join("nvdriver_wddm.cat");
         let ps = format!(
             "$ErrorActionPreference='Stop';
-$c=Get-Certificate -CertStoreLocation Cert:\\LocalMachine\\My |
+$c=Get-ChildItem Cert:\\LocalMachine\\My |
   Where-Object {{ $_.Subject -eq '{CERT_SUBJECT}' }} | Select-Object -First 1;
 if(-not $c){{
   Write-Output 'CERTCREATED';

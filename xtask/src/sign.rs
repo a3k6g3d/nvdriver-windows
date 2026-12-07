@@ -87,7 +87,7 @@ pub fn find_signtool() -> Option<PathBuf> {
 fn ensure_local_cert() -> Result<String, String> {
     let script = format!(
         "$ErrorActionPreference='Stop';
-$c=Get-Certificate -CertStoreLocation Cert:\\CurrentUser\\My |
+$c=Get-ChildItem Cert:\\CurrentUser\\My |
   Where-Object {{ $_.Subject -eq '{LOCAL_SUBJECT}' }} | Select-Object -First 1;
 if(-not $c){{
   $c=New-SelfSignedCertificate -Type CodeSigningCert -Subject '{LOCAL_SUBJECT}' `
