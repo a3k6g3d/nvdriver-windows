@@ -36,7 +36,7 @@ Target coverage across all **43 discrete GPU chip tuples** (Maxwell 1 through Bl
 | Subsystem | Status | Evidence | Notes |
 |---|---|---|---|
 | Repo layout & clean-room policy | **Done** | `[V]` | 1:1 mirror of `nvdriver` layout; zero proprietary artifacts in git |
-| PE32+ `.sys` build & kernel hygiene gate | **Done** | `[V][H]` | `tools/validate_all.ps1` + `tools/check_kernel_module.py` (`111,616` B, `largest_stack: 552`, `simd_instructions: 0`, `ntoskrnl.exe` only: 39 imports, `46/46` Rust tests) |
+| PE32+ `.sys` build & kernel hygiene gate | **Done** | `[V][H]` | `tools/validate_all.ps1` + `cargo xtask gate` (xtask kernel-module gate) (`111,616` B, `largest_stack: 552`, `simd_instructions: 0`, `ntoskrnl.exe` only: 39 imports, `46/46` Rust tests) |
 | `nv-win-abi` wire/WDDM/Escape codecs | **Wave 16** | `[A][O][V][H]` | WDDM 2.4/3.3 `DRIVER_INITIALIZATION_DATA`, `0x30` B `NvlEscapeHeader` (`"NV**"`/`"NVDX"`/`"NVGL"`), `NvAdminEnumAdapters` (`0x08DE0004`) + `NvAdminIoctlHeader` (`0x08DE0008`), live-verified CUDA/Vulkan/NVML escapes & `UMDRIVERPRIVATE` (`0xCDF8`/`0x040D`) |
 | `nv-win-core` GSP-RM (`GB202`) & Pre-GSP (`GM200`/`GP102`/`GV100`) | **Wave 16** | `[A][V][H]` | Live RTX 5090 R620 GSP-RM boot -> `GspReady`, live `GSP_RM_CONTROL` + `CONTINUATION_RECORD (0x47)` TX/RX up to 96 KiB, live `0x2080_852b` thermal & `0x2080_121b` SM query, clean `GMCAPI_CMD_GSP_UNLOAD` `[H]`; offline Pre-GSP `[V]` |
 | `nv-win-core` VidMm/GMMU/VidSch/Display/Video | **Wave 12** | `[A][V]` | GMMU Ver1/2/3, HwQueue, GPFIFO, `SyncTimeline`, RC/TDR, 4-head Display/DCB/EDID/DP-AUX/VRR/HDCP/MPO3, NVDEC/NVENC (unlimited sessions)/OFA/NVJPG (offline `[V]`; live UMD submission is Wave 17) |

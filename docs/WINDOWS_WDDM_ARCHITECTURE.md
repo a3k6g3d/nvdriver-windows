@@ -9,7 +9,7 @@
 | Wire & OS-interface ABI | `src/common/abi/` (`nv-rs-abi`) | `src/common/abi/` (`nv-win-abi`) | `#![no_std]` `#![forbid(unsafe_code)]` |
 | Hardware / RM / GSP-RM Core | `src/nvidia/` (`nv-rs-core`) | `src/nvidia/` (`nv-win-core`) | `#![no_std]` `#![forbid(unsafe_code)]` |
 | Kernel Driver Binding | `kernel-open/` (C shim + Rust `.o`) | `kernel-wddm/` (**100% pure Rust `.sys`**) | `#![no_std]`, unsafe isolated to NT/MMIO/DDI FFI |
-| Kernel Hygiene Gate | `tools/check_kernel_module.py` (ELF `.ko`) | `tools/check_kernel_module.py` (PE32+ `.sys`) | Automated in `tools/validate_all.ps1` |
+| Kernel Hygiene Gate | `tools/check_kernel_module.py` (ELF `.ko`) | `cargo xtask gate` (xtask, PE32+ `.sys`) | Automated in `tools/validate_all.ps1` |
 
 ## Windows KMD ↔ UMD Data Flow
 

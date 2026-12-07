@@ -13,8 +13,8 @@ These rules apply to every agent and subagent working in this directory. Put the
 - `docs/` — Architecture, Windows WDK/kernel compatibility, bring-up, testing, and parity/unlock tracking.
 - `packaging/` — Clean-room Windows INF and signing templates (`packaging/inf/nvdriver_wddm.inf`).
 - `reports/` — Milestone, incident, and audit reports.
-- `tests/` — PE kernel-module hygiene gate tests (`tests/kernel-module-gate/`).
-- `tools/` — Build, PE hygiene verification, test-signing, and one-command validation (`tools/validate_all.ps1`, `tools/build_sys.ps1`, `tools/check_kernel_module.py`).
+- `xtask/` — Rust tooling crate: kernel-module PE hygiene gate, firmware stager, build, package and test-sign (`cargo xtask validate|gate|build|package|sign|stage-firmware`).
+- `tools/` — PowerShell wrappers for build and one-command validation (`tools/validate_all.ps1`, `tools/build_sys.ps1`).
 
 ## Docs pointer map
 
@@ -63,7 +63,7 @@ We are building a **100% pure-Rust (`#![no_std]`), clean-room** Windows WDDM dri
    - Never claim physical-silicon or Windows-VM verification that was not actually run.
 
 4. **Windows kernel-driver hygiene & validation gate.**
-   - Every commit/PR must pass `powershell -NoProfile -ExecutionPolicy Bypass -File tools\validate_all.ps1` (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tools/build_sys.ps1`, `tools/check_kernel_module.py`, and `tests/kernel-module-gate/test_pe_gate_cases.py`):
+   - Every commit/PR must pass `powershell -NoProfile -ExecutionPolicy Bypass -File tools\validate_all.ps1` (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `tools/build_sys.ps1`, and the `xtask` kernel-module gate `cargo xtask gate` with its `cargo test -p xtask` self-tests):
      - `#![no_std]` with `panic = "abort"`, PE32+ AMD64 (`0x8664`), `Subsystem = IMAGE_SUBSYSTEM_NATIVE (1)`
      - `DllCharacteristics` includes `DYNAMIC_BASE`, `HIGH_ENTROPY_VA`, `NX_COMPAT`, `FORCE_INTEGRITY`
      - Zero user-mode or CRT DLL imports (`kernel32.dll`, `msvcrt.dll`, `vcruntime*.dll`, `api-ms-win-crt*`, `ntdll.dll`)

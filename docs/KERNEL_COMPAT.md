@@ -19,7 +19,7 @@
   - `/MERGE:.edata=.rdata`
 - Codegen hygiene:
   - `#![no_std]`, `panic = "abort"`, `overflow-checks = true`
-  - Windows x64 `.pdata` unwind metadata retained (required by the Windows x64 kernel ABI), while extended AVX/FMA (`-C target-feature=-avx,-avx2,-fma`), x87, and scalar/vector FP arithmetic are forbidden and verified absent by `tools/check_kernel_module.py`
+  - Windows x64 `.pdata` unwind metadata retained (required by the Windows x64 kernel ABI), while extended AVX/FMA (`-C target-feature=-avx,-avx2,-fma`), x87, and scalar/vector FP arithmetic are forbidden and verified absent by `cargo xtask gate` (xtask kernel-module gate)
 
 ## WDK Import Library Resolution
 
