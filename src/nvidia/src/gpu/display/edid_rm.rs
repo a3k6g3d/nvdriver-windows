@@ -130,6 +130,50 @@ pub fn edid_block0_from_reply(reply: &EdidGetParams) -> Option<&[u8; 128]> {
     Some(arr)
 }
 
+/// Kernel-safe GET_EDID_V2 request packing: writes the 16-byte header into
+/// `wire` (subDeviceInstance, displayId, bufferSize=2048, flags=0) and zeroes
+/// the 2048-byte EDID buffer area. Never materializes the full 2064-byte
+/// parameter struct, so no stack probe (`__chkstk`) is emitted — required for
+/// kernel callers where frames must stay under 1024 bytes. Returns false if
+/// `wire` is shorter than [`GET_EDID_PARAMS_BYTES`].
+pub fn encode_get_edid_request(wire: &mut [u8], sub_device_instance: u32, display_id: u32) -> bool {
+    if wire.len() < GET_EDID_PARAMS_BYTES {
+        return false;
+    }
+    wire[0..4].copy_from_slice(&sub_device_instance.to_le_bytes());
+    wire[4..8].copy_from_slice(&display_id.to_le_bytes());
+    wire[8..12].copy_from_slice(&(GET_EDID_MAX_EDID_BYTES as u32).to_le_bytes());
+    wire[12..16].copy_from_slice(&GET_EDID_FLAG_COPY_CACHE_NO.to_le_bytes());
+    for b in &mut wire[16..GET_EDID_PARAMS_BYTES] {
+        *b = 0;
+    }
+    true
+}
+
+/// Returned EDID length from a raw GET_EDID_V2 reply buffer (the GSP may have
+/// rewritten the bufferSize field in place), clamped to the inline buffer.
+pub fn get_edid_returned_len(wire: &[u8]) -> Option<usize> {
+    if wire.len() < GET_EDID_PARAMS_BYTES {
+        return None;
+    }
+    let len = u32::from_le_bytes([wire[8], wire[9], wire[10], wire[11]]) as usize;
+    Some(len.min(GET_EDID_MAX_EDID_BYTES))
+}
+
+/// Extracts and validates EDID block 0 from a raw GET_EDID_V2 reply buffer
+/// without materializing the 2064-byte parameter struct (kernel-safe).
+pub fn edid_block0_from_wire(wire: &[u8]) -> Option<&[u8; 128]> {
+    let len = get_edid_returned_len(wire)?;
+    if len < 128 {
+        return None;
+    }
+    let block: &[u8; 128] = wire[16..144].try_into().ok()?;
+    if !validate_edid_block(block) {
+        return None;
+    }
+    Some(block)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -205,5 +249,39 @@ mod tests {
         build_default_4k_edid((&mut reply.edid_buffer[..128]).try_into().unwrap());
         reply.edid_buffer[127] ^= 0xff;
         assert!(edid_block0_from_reply(&reply).is_none());
+    }
+
+    #[test]
+    fn kernel_safe_request_matches_struct_encode() {
+        let mut wire = [0u8; GET_EDID_PARAMS_BYTES];
+        assert!(encode_get_edid_request(&mut wire, 2, DISPLAY_ID_INVALID));
+        let p = EdidGetParams::new(2, DISPLAY_ID_INVALID);
+        let mut ref_wire = [0u8; GET_EDID_PARAMS_BYTES];
+        assert!(p.encode(&mut ref_wire));
+        assert_eq!(wire, ref_wire);
+        let mut short = [0u8; GET_EDID_PARAMS_BYTES - 1];
+        assert!(!encode_get_edid_request(&mut short, 0, 0));
+    }
+
+    #[test]
+    fn kernel_safe_wire_reply_extracts_block0() {
+        let mut wire = [0u8; GET_EDID_PARAMS_BYTES];
+        assert!(encode_get_edid_request(&mut wire, 0, 0x1f));
+        // Simulate the GSP replying: length + block 0 bytes in place.
+        wire[8..12].copy_from_slice(&128u32.to_le_bytes());
+        build_default_4k_edid((&mut wire[16..144]).try_into().unwrap());
+        assert_eq!(get_edid_returned_len(&wire), Some(128));
+        let block = edid_block0_from_wire(&wire).expect("valid block0");
+        assert_eq!(block[0], 0x00);
+        assert_eq!(block[1], 0xff);
+        // Corrupt checksum and short length both reject.
+        wire[143] ^= 0xff;
+        assert!(edid_block0_from_wire(&wire).is_none());
+        wire[143] ^= 0xff;
+        wire[8..12].copy_from_slice(&64u32.to_le_bytes());
+        assert!(edid_block0_from_wire(&wire).is_none());
+        // An oversized length is clamped to the inline buffer.
+        wire[8..12].copy_from_slice(&4096u32.to_le_bytes());
+        assert_eq!(get_edid_returned_len(&wire), Some(2048));
     }
 }
