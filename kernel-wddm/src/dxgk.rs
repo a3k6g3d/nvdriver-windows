@@ -2156,6 +2156,18 @@ unsafe extern "system" fn dxgk_ddi_recommend_monitor_modes(
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
+    // Decode the stored EDID block-0 detailed timings so the OS can enumerate
+    // real monitor modes instead of an empty list (Wave 17 scanout groundwork).
+    let mut modes = [DisplayMode::ZERO; 4];
+    let n = ctx.display.modes_from_edid(&mut modes);
+    klog::record(
+        b"RecModes",
+        n as u64,
+        modes[0].width as u64 | (modes[0].height as u64) << 32,
+        modes[0].refresh_hz as u64,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -2166,6 +2178,17 @@ unsafe extern "system" fn dxgk_ddi_enum_vid_pn_cofunc_modality(
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
+    // Modality constraints follow from the decoded preferred mode; the full
+    // VidPn-interface walk (DxgkCbQueryVidPnInterface) is a later step.
+    let pref = ctx.display.preferred_mode();
+    klog::record(
+        b"Cofunc",
+        pref.width as u64 | (pref.height as u64) << 32,
+        pref.refresh_hz as u64,
+        0,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -2233,7 +2256,17 @@ unsafe extern "system" fn dxgk_ddi_commit_vid_pn(
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
     let _gsp_guard = GspLockGuard::acquire(&ctx.gsp_lock);
-    NtStatus::from_nv_status(ctx.display.commit_mode(0, DisplayMode::UHD_4K_60)).raw()
+    // Commit the mode the EDID actually advertises (preferred timing decoded
+    // from block 0) instead of the hardcoded 4K60 placeholder.
+    let pref = ctx.display.preferred_mode();
+    klog::record(
+        b"CommitVP",
+        pref.width as u64 | (pref.height as u64) << 32,
+        pref.refresh_hz as u64,
+        0,
+        0,
+    );
+    NtStatus::from_nv_status(ctx.display.commit_mode(0, pref)).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_update_active_vid_pn_present_path(
