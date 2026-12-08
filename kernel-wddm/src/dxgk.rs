@@ -1962,6 +1962,69 @@ unsafe extern "system" fn dxgk_ddi_start_device(
                     gsp_res.err().map_or(0u32, |e| e.0),
                 );
             }
+            // Best-effort display EDID probe: allocate NV04_DISPLAY_COMMON
+            // (class 0x0073) under the GSP internal device and fetch block 0
+            // via NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2. Never fails StartDevice.
+            if gsp.ready
+                && gsp.static_info.internal_client != 0
+                && gsp.static_info.internal_device != 0
+            {
+                let disp_obj: u32 = 0x57ed_0073;
+                let alloc = gsp.forward_rm_alloc_live(
+                    &mut ctx.bar0_map,
+                    gsp.static_info.internal_client,
+                    gsp.static_info.internal_device,
+                    disp_obj,
+                    nv_win_core::gpu::display::edid_rm::NV04_DISPLAY_COMMON_CLASS,
+                    &mut [],
+                );
+                let alloc_ok = matches!(alloc, Ok(nv_win_abi::NvStatus::OK));
+                klog::record(
+                    b"DispAlloc",
+                    u64::from(alloc_ok),
+                    u64::from(disp_obj),
+                    u64::from(gsp.static_info.internal_device),
+                    0,
+                );
+                if alloc_ok {
+                    let mut edid_ok = 0u64;
+                    let mut edid_len = 0u64;
+                    let params_bytes =
+                        nv_win_core::gpu::display::edid_rm::GET_EDID_PARAMS_BYTES as usize;
+                    let buf = ExAllocatePool2(POOL_FLAG_NON_PAGED, params_bytes, NVWIN_POOL_TAG)
+                        as *mut core::ffi::c_void;
+                    if !buf.is_null() {
+                        let wire = core::slice::from_raw_parts_mut(buf.cast::<u8>(), params_bytes);
+                        if nv_win_core::gpu::display::edid_rm::encode_get_edid_request(
+                            wire, 0, 0x1f,
+                        ) {
+                            let ctrl = gsp.forward_rm_control_obj_live(
+                                &mut ctx.bar0_map,
+                                gsp.static_info.internal_client,
+                                disp_obj,
+                                nv_win_core::gpu::display::edid_rm::NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2,
+                                wire,
+                            );
+                            if matches!(ctrl, Ok(nv_win_abi::NvStatus::OK)) {
+                                if let Some(block) =
+                                    nv_win_core::gpu::display::edid_rm::edid_block0_from_wire(wire)
+                                {
+                                    if ctx.display.set_edid_block0(*block).is_ok() {
+                                        edid_ok = 1;
+                                        edid_len = nv_win_core::gpu::display::edid_rm::get_edid_returned_len(
+                                            wire,
+                                        )
+                                        .unwrap_or(0)
+                                            as u64;
+                                    }
+                                }
+                            }
+                        }
+                        ExFreePoolWithTag(buf, NVWIN_POOL_TAG);
+                    }
+                    klog::record(b"DispEdid", edid_ok, edid_len, 0, 0);
+                }
+            }
         }
     }
 
