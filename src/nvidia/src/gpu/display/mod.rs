@@ -4,11 +4,15 @@
 
 pub mod dcb;
 pub mod dp_aux;
+pub mod edid_rm;
 pub mod hdcp;
 pub mod vrr_gsync;
 
 use crate::gpu::MmioAccess;
-use dcb::{build_default_4k_edid, DcbDeviceType, DcbOutputEntry, MAX_DCB_OUTPUTS};
+use dcb::{
+    build_default_4k_edid, parse_edid_detailed_timings, DcbDeviceType, DcbOutputEntry, EdidTiming,
+    MAX_DCB_OUTPUTS,
+};
 use hdcp::HdcpController;
 use nv_win_abi::NvStatus;
 use vrr_gsync::VrrHeadState;
@@ -31,6 +35,23 @@ impl DisplayMode {
         refresh_hz: 60,
         bits_per_pixel: 32,
     };
+
+    pub const ZERO: Self = Self {
+        width: 0,
+        height: 0,
+        refresh_hz: 0,
+        bits_per_pixel: 0,
+    };
+
+    /// Builds a mode from a decoded EDID detailed timing (pixel clock in 10 kHz units).
+    pub const fn from_timing(t: EdidTiming) -> Self {
+        Self {
+            width: t.h_active as u32,
+            height: t.v_active as u32,
+            refresh_hz: t.refresh_hz(),
+            bits_per_pixel: 32,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +144,48 @@ impl DisplayEngine {
             && mode.refresh_hz <= 540
     }
 
+    /// Decodes the stored EDID block-0 detailed timing descriptors into supported
+    /// `DisplayMode`s, writing at most four into `out` and returning their count.
+    /// Modes outside [`DisplayEngine::is_mode_supported`] are skipped.
+    #[inline(never)]
+    pub fn modes_from_edid(&self, out: &mut [DisplayMode; 4]) -> usize {
+        let mut timings = [EdidTiming::ZERO; 4];
+        let parsed = parse_edid_detailed_timings(&self.edid_block0, &mut timings);
+        let mut n = 0usize;
+        for t in timings.iter().take(parsed) {
+            let mode = DisplayMode::from_timing(*t);
+            if mode.width != 0 && mode.height != 0 && Self::is_mode_supported(mode) && n < out.len()
+            {
+                out[n] = mode;
+                n += 1;
+            }
+        }
+        n
+    }
+
+    /// The highest-resolution, highest-refresh mode advertised by the EDID,
+    /// falling back to [`DisplayMode::UHD_4K_60`] when nothing valid decodes.
+    #[inline(never)]
+    pub fn preferred_mode(&self) -> DisplayMode {
+        let mut modes = [DisplayMode::ZERO; 4];
+        let n = self.modes_from_edid(&mut modes);
+        let mut best = 0usize;
+        for i in 1..n {
+            let cur = &modes[i];
+            let win = &modes[best];
+            let cur_score = cur.width as u64 * cur.height as u64 * cur.refresh_hz as u64;
+            let win_score = win.width as u64 * win.height as u64 * win.refresh_hz as u64;
+            if cur_score > win_score {
+                best = i;
+            }
+        }
+        if n > 0 {
+            modes[best]
+        } else {
+            DisplayMode::UHD_4K_60
+        }
+    }
+
     #[inline(never)]
     pub fn read_edid(&self, offset: usize, out: &mut [u8]) -> Result<usize, NvStatus> {
         if offset >= self.edid_block0.len() {
@@ -131,6 +194,20 @@ impl DisplayEngine {
         let n = out.len().min(self.edid_block0.len() - offset);
         out[..n].copy_from_slice(&self.edid_block0[offset..offset + n]);
         Ok(n)
+    }
+
+    /// Replace block 0 with a monitor EDID read live over RM
+    /// (`NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2`). The block must pass
+    /// [`dcb::validate_edid_block`]; on success the first head is marked
+    /// connected so the VidPn DDIs can offer its modes.
+    #[inline(never)]
+    pub fn set_edid_block0(&mut self, block: [u8; 128]) -> Result<(), NvStatus> {
+        if !dcb::validate_edid_block(&block) {
+            return Err(NvStatus::INVALID_ARGUMENT);
+        }
+        self.edid_block0 = block;
+        self.heads[0].connected = true;
+        Ok(())
     }
 
     #[inline(never)]

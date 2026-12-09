@@ -195,3 +195,103 @@ pub const fn decode_edid_standard_timing(
     let refresh_hz = ((byte1 & 0x3f) as u32) + 60;
     Some((width, height, refresh_hz))
 }
+
+/// A CTA-861 detailed timing descriptor decoded from an EDID 1.x base block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EdidTiming {
+    /// Pixel clock as stored in the descriptor: units of 10 kHz.
+    pub pixel_clock_10khz: u16,
+    pub h_active: u16,
+    pub h_blank: u16,
+    pub v_active: u16,
+    pub v_blank: u16,
+}
+
+impl EdidTiming {
+    pub const ZERO: Self = Self {
+        pixel_clock_10khz: 0,
+        h_active: 0,
+        h_blank: 0,
+        v_active: 0,
+        v_blank: 0,
+    };
+
+    /// Integer refresh rate in Hz, rounded to nearest: `pclk / (h_total * v_total)`
+    /// with pclk in 10 kHz units. Real-world DMT timings (e.g. 4K@60 at 533.25 MHz
+    /// = 59.995 Hz) round to the nominal rate the monitor advertises.
+    pub const fn refresh_hz(&self) -> u32 {
+        let htotal = (self.h_active as u32) + (self.h_blank as u32);
+        let vtotal = (self.v_active as u32) + (self.v_blank as u32);
+        if htotal == 0 || vtotal == 0 {
+            return 0;
+        }
+        let pclk_hz = (self.pixel_clock_10khz as u64) * 10_000;
+        let denom = (htotal as u64) * (vtotal as u64);
+        let hz = (pclk_hz + denom / 2) / denom;
+        if hz > u32::MAX as u64 {
+            u32::MAX
+        } else {
+            hz as u32
+        }
+    }
+}
+
+/// Parses up to four detailed timing descriptors from a checksummed EDID 1.x base
+/// block (descriptors live at bytes 54, 72, 90 and 108, 18 bytes each). A descriptor
+/// with a zero pixel clock is a monitor name / range limit / text block, not a mode.
+/// Returns how many usable timings were decoded into `out`.
+pub fn parse_edid_detailed_timings(edid: &[u8], out: &mut [EdidTiming; 4]) -> usize {
+    if edid.len() < 128 || !validate_edid_block(edid) {
+        return 0;
+    }
+    let mut n = 0usize;
+    for i in 0..4usize {
+        let d = &edid[54 + i * 18..72 + i * 18];
+        let pclk = u16::from_le_bytes([d[0], d[1]]);
+        if pclk == 0 {
+            continue;
+        }
+        let t = EdidTiming {
+            pixel_clock_10khz: pclk,
+            // Byte 4/7 hold the high 4 bits: the high nibble is the active value,
+            // the low nibble the blanking value (CEA-861/EDID 1.x descriptor layout).
+            h_active: u16::from(d[2]) | (u16::from(d[4] >> 4) << 8),
+            h_blank: u16::from(d[3]) | (u16::from(d[4] & 0xf) << 8),
+            v_active: u16::from(d[5]) | (u16::from(d[7] >> 4) << 8),
+            v_blank: u16::from(d[6]) | (u16::from(d[7] & 0xf) << 8),
+        };
+        if t.h_active != 0 && t.v_active != 0 && n < out.len() {
+            out[n] = t;
+            n += 1;
+        }
+    }
+    n
+}
+
+#[cfg(test)]
+mod edid_tests {
+    use super::*;
+
+    #[test]
+    fn default_edid_decodes_to_4k60() {
+        let mut edid = [0u8; 128];
+        build_default_4k_edid(&mut edid);
+        assert!(validate_edid_block(&edid));
+        let mut timings = [EdidTiming::ZERO; 4];
+        let n = parse_edid_detailed_timings(&edid, &mut timings);
+        assert_eq!(n, 1, "only the preferred DTD carries a pixel clock");
+        assert_eq!(timings[0].h_active, 3840);
+        assert_eq!(timings[0].v_active, 2160);
+        assert_eq!(timings[0].refresh_hz(), 60);
+        assert_eq!(timings[0].pixel_clock_10khz, 53325);
+    }
+
+    #[test]
+    fn rejects_bad_checksum_and_name_descriptors() {
+        let mut edid = [0u8; 128];
+        build_default_4k_edid(&mut edid);
+        edid[127] ^= 0xff; // break the checksum
+        let mut timings = [EdidTiming::ZERO; 4];
+        assert_eq!(parse_edid_detailed_timings(&edid, &mut timings), 0);
+    }
+}
