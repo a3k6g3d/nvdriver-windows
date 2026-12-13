@@ -29,6 +29,8 @@ nvdriver_wddm.sys = 1
 %NV_RTX5090_DESC%   = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2B85
 %NV_RTX5090D_DESC%  = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2B87
 %NV_RTX5080_DESC%   = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2C02
+%NV_RTX5070_DESC%   = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2F04
+%NV_RTX5060TI_DESC% = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2D04
 ; Blackwell 1 (GB100 / B200) & Rubin (GR100)
 %NV_B200_DESC%      = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2901
 ; Hopper (GH100) & Ada Lovelace (AD102)
@@ -97,6 +99,8 @@ ChipDesc          = "NVIDIA Discrete GPU (nvdriver-windows)"
 NV_RTX5090_DESC   = "NVIDIA GeForce RTX 5090 (nvdriver-windows)"
 NV_RTX5090D_DESC  = "NVIDIA GeForce RTX 5090 D (nvdriver-windows)"
 NV_RTX5080_DESC   = "NVIDIA GeForce RTX 5080 (nvdriver-windows)"
+NV_RTX5070_DESC   = "NVIDIA GeForce RTX 5070 (nvdriver-windows)"
+NV_RTX5060TI_DESC = "NVIDIA GeForce RTX 5060 Ti (nvdriver-windows)"
 NV_B200_DESC      = "NVIDIA B200 (nvdriver-windows)"
 NV_H100_DESC      = "NVIDIA H100 (nvdriver-windows)"
 NV_RTX4090_DESC   = "NVIDIA GeForce RTX 4090 (nvdriver-windows)"

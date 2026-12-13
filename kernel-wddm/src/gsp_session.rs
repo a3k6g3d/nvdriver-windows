@@ -1331,6 +1331,20 @@ impl GspRuntimeSession {
             u64::from(pci_cfg_base),
         );
         self.rpc_seq = 0;
+        // Read the actual PCI identity from the config mirror instead of hardcoding the
+        // RTX 5090's IDs, so the GSP-RM boot TLV describes whichever NVIDIA GPU the driver
+        // bound to. Config space: +0x00 = vendor(lo16)|device(hi16), +0x08 = revision,
+        // +0x2c = subsystem_vendor(lo16)|subsystem_device(hi16).
+        let cfg_vnd_dev = bar0.read32(pci_cfg_base);
+        let cfg_rev = bar0.read32(pci_cfg_base + 0x08) & 0xff;
+        let cfg_subsys = bar0.read32(pci_cfg_base + 0x2c);
+        klog::record(
+            b"GspPciId",
+            u64::from(cfg_vnd_dev),
+            u64::from(cfg_rev),
+            u64::from(cfg_subsys),
+            0,
+        );
         let sys_info = GspSystemInfo {
             gpu_phys_addr: bar0_info.physical_address,
             gpu_phys_fb_addr: bar1_info.physical_address,
@@ -1349,9 +1363,9 @@ impl GspRuntimeSession {
             } else {
                 0x1000
             },
-            pci_vendor_device_id: (0x2b85 << 16) | 0x10de,
-            pci_sub_id: (0x1761 << 16) | 0x19da,
-            pci_rev_id: 0xa1,
+            pci_vendor_device_id: cfg_vnd_dev,
+            pci_sub_id: cfg_subsys,
+            pci_rev_id: cfg_rev,
             cl_pdb_properties: 1,
             behind_bridge: true,
             flr_supported: true,
