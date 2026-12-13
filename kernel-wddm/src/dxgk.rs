@@ -1714,8 +1714,9 @@ pub struct DriverInitializationData {
         unsafe extern "system" fn(Pvoid, *mut DxgkArgRecommendFunctionalVidPn) -> NtStatusRaw,
     >,
     /// `+0x138` (slot 39): `DxgkDdiEnumVidPnCofuncModality`
-    pub dxgk_ddi_enum_vid_pn_cofunc_modality:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_enum_vid_pn_cofunc_modality: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgEnumVidPnCofuncModality) -> NtStatusRaw,
+    >,
     /// `+0x140` (slot 40): `DxgkDdiSetVidPnSourceAddress` (non-paged)
     pub dxgk_ddi_set_vid_pn_source_address: Option<
         unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddress) -> NtStatusRaw,
@@ -3167,13 +3168,13 @@ unsafe extern "system" fn dxgk_ddi_recommend_monitor_modes(
 
 unsafe extern "system" fn dxgk_ddi_enum_vid_pn_cofunc_modality(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgEnumVidPnCofuncModality,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
-    let arg = unsafe { &*(args.cast::<DxgkArgEnumVidPnCofuncModality>()) };
+    let arg = unsafe { &*args };
 
     // A source pivot pins the enumeration: the pivot's mode set must not
     // change, so there is nothing to make cofunctional for this source.
