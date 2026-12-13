@@ -845,6 +845,21 @@ const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport
 const _: () =
     assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, return_info) == 20);
 
+/// WDDM `DXGKARG_CREATEOVERLAY` (88 bytes): arg for slot 49.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgCreateOverlay {
+    pub vid_pn_source_id: u32,
+    pub _pad: u32,
+    pub overlay_info: DxgkOverlayInfo,
+    pub h_overlay: *mut core::ffi::c_void,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgCreateOverlay>() == 88);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, vid_pn_source_id) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, overlay_info) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, h_overlay) == 80);
+
 /// WDDM `D3DKMDT_HMONITORSOURCEMODESET` — an opaque handle for the OS-owned
 /// monitor source mode set (a `DECLARE_HANDLE`: pointer-sized).
 pub type DxgkHMonitorSourceModeSet = *mut core::ffi::c_void;
@@ -1428,6 +1443,7 @@ const _: () = assert!(size_of::<DxgkArgSystemDisplayEnableFlags>() == 4);
 ///         p_private_driver_data *mut c_void@56, private_driver_data_size u32@64, _pad1 u32@68.
 /// Total: 72 bytes.
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct DxgkOverlayInfo {
     pub h_allocation: *mut c_void,
     pub physical_address: i64,
@@ -2656,7 +2672,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_control_interrupt:
         Option<unsafe extern "system" fn(Pvoid, u32, u8) -> NtStatusRaw>,
     /// `+0x188` (slot 49): `DxgkDdiCreateOverlay`
-    pub _reserved_188: Pvoid,
+    pub dxgk_ddi_create_overlay:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateOverlay) -> NtStatusRaw>,
     /// `+0x190` (slot 50): `DxgkDdiDestroyDevice`
     pub dxgk_ddi_destroy_device: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x198` (slot 51): `DxgkDdiOpenAllocation`
@@ -2954,6 +2971,7 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_scan_line) == 0x170);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_stop_capture) == 0x178);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt) == 0x180);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_overlay) == 0x188);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_device) == 0x190);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_open_allocation) == 0x198);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_close_allocation) == 0x1a0);
@@ -3146,6 +3164,7 @@ impl DriverInitializationData {
             table.dxgk_ddi_get_scan_line = Some(dxgk_ddi_get_scan_line);
             table.dxgk_ddi_stop_capture = Some(dxgk_ddi_stop_capture);
             table.dxgk_ddi_control_interrupt = Some(dxgk_ddi_control_interrupt);
+            table.dxgk_ddi_create_overlay = Some(dxgk_ddi_create_overlay);
             table.dxgk_ddi_destroy_device = Some(dxgk_ddi_destroy_device);
             table.dxgk_ddi_open_allocation = Some(dxgk_ddi_open_allocation);
             table.dxgk_ddi_close_allocation = Some(dxgk_ddi_close_allocation);
@@ -7687,5 +7706,23 @@ unsafe extern "system" fn dxgk_ddi_destroy_periodic_frame_notification(
     }
     let a = unsafe { &*args };
     klog::record(b"DPFN", a.h_notification as u64, a.h_adapter as u64, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_create_overlay(
+    _adapter: Pvoid,
+    args: *mut DxgkArgCreateOverlay,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &mut *args };
+    klog::record(
+        b"CRLO",
+        a.vid_pn_source_id as u64,
+        a.overlay_info.h_allocation as u64,
+        a.h_overlay as u64,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
