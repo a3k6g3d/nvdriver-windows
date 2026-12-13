@@ -1057,6 +1057,89 @@ const _: () =
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_virtual_address) == 96);
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_umd_private_data_size) == 104);
 
+/// WDDM `DXGKARG_PATCH` (slot 25, `DxgkDdiPatch`).
+///
+/// Layout (x64, 120 bytes):
+/// - @0: union { hDevice, hContext } - 8 bytes (HANDLE)
+/// - @8: DmaBufferSegmentId - 4 bytes (UINT)
+/// - @12: padding - 4 bytes
+/// - @16: DmaBufferPhysicalAddress - 8 bytes (PHYSICAL_ADDRESS)
+/// - @24: pDmaBuffer - 8 bytes (VOID*)
+/// - @32: DmaBufferSize - 4 bytes (UINT)
+/// - @36: DmaBufferSubmissionStartOffset - 4 bytes (UINT)
+/// - @40: DmaBufferSubmissionEndOffset - 4 bytes (UINT)
+/// - @44: padding - 4 bytes
+/// - @48: pDmaBufferPrivateData - 8 bytes (VOID*)
+/// - @56: DmaBufferPrivateDataSize - 4 bytes (UINT)
+/// - @60: DmaBufferPrivateDataSubmissionStartOffset - 4 bytes (UINT)
+/// - @64: DmaBufferPrivateDataSubmissionEndOffset - 4 bytes (UINT)
+/// - @68: padding - 4 bytes
+/// - @72: pAllocationList - 8 bytes (CONST DXGK_ALLOCATIONLIST*)
+/// - @80: AllocationListSize - 4 bytes (UINT)
+/// - @84: padding - 4 bytes
+/// - @88: pPatchLocationList - 8 bytes (CONST D3DDDI_PATCHLOCATIONLIST*)
+/// - @96: PatchLocationListSize - 4 bytes (UINT)
+/// - @100: PatchLocationListSubmissionStart - 4 bytes (UINT)
+/// - @104: PatchLocationListSubmissionLength - 4 bytes (UINT)
+/// - @108: SubmissionFenceId - 4 bytes (UINT)
+/// - @112: Flags - 4 bytes (DXGK_PATCHFLAGS)
+/// - @116: EngineOrdinal - 4 bytes (UINT)
+#[repr(C)]
+pub struct DxgkArgPatch {
+    pub h_context: *mut c_void,           // @0: union { hDevice, hContext }
+    pub dma_buffer_segment_id: u32,       // @8
+    pub _pad0: u32,                       // @12: padding to align PHYSICAL_ADDRESS
+    pub dma_buffer_physical_address: i64, // @16: PHYSICAL_ADDRESS
+    pub p_dma_buffer: *mut c_void,        // @24
+    pub dma_buffer_size: u32,             // @32
+    pub dma_buffer_submission_start_offset: u32, // @36
+    pub dma_buffer_submission_end_offset: u32, // @40
+    pub _pad1: u32,                       // @44: padding to align pDmaBufferPrivateData
+    pub p_dma_buffer_private_data: *mut c_void, // @48
+    pub dma_buffer_private_data_size: u32, // @56
+    pub dma_buffer_private_data_submission_start_offset: u32, // @60
+    pub dma_buffer_private_data_submission_end_offset: u32, // @64
+    pub _pad2: u32,                       // @68: padding to align pAllocationList
+    pub p_allocation_list: *const c_void, // @72
+    pub allocation_list_size: u32,        // @80
+    pub _pad3: u32,                       // @84: padding to align pPatchLocationList
+    pub p_patch_location_list: *const c_void, // @88
+    pub patch_location_list_size: u32,    // @96
+    pub patch_location_list_submission_start: u32, // @100
+    pub patch_location_list_submission_length: u32, // @104
+    pub submission_fence_id: u32,         // @108
+    pub flags: u32,                       // @112: DXGK_PATCHFLAGS
+    pub engine_ordinal: u32,              // @116
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgPatch>() == 120);
+const _: () = assert!(offset_of!(DxgkArgPatch, h_context) == 0);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_segment_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_physical_address) == 16);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_dma_buffer) == 24);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_size) == 32);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_submission_start_offset) == 36);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_submission_end_offset) == 40);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_dma_buffer_private_data) == 48);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_private_data_size) == 56);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgPatch,
+        dma_buffer_private_data_submission_start_offset
+    ) == 60
+);
+const _: () =
+    assert!(offset_of!(DxgkArgPatch, dma_buffer_private_data_submission_end_offset) == 64);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_allocation_list) == 72);
+const _: () = assert!(offset_of!(DxgkArgPatch, allocation_list_size) == 80);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_patch_location_list) == 88);
+const _: () = assert!(offset_of!(DxgkArgPatch, patch_location_list_size) == 96);
+const _: () = assert!(offset_of!(DxgkArgPatch, patch_location_list_submission_start) == 100);
+const _: () = assert!(offset_of!(DxgkArgPatch, patch_location_list_submission_length) == 104);
+const _: () = assert!(offset_of!(DxgkArgPatch, submission_fence_id) == 108);
+const _: () = assert!(offset_of!(DxgkArgPatch, flags) == 112);
+const _: () = assert!(offset_of!(DxgkArgPatch, engine_ordinal) == 116);
+
 /// WDDM `DXGKARG_GETNODEMETADATA` (slot 83, `DxgkDdiGetNodeMetadata`).
 ///
 /// Layout verified from `d3dkmdt_ros8.h` L2056-2073 (clean-room).
@@ -1935,7 +2018,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_release_swizzling_range: Option<
         unsafe extern "system" fn(Pvoid, *const DxgkArgReleaseSwizzlingRange) -> NtStatusRaw,
     >,
-    pub dxgk_ddi_patch: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_patch:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPatch) -> NtStatusRaw>,
     /// `+0x0d0` (slot 26): `DxgkDdiSubmitCommand` (non-paged)
     pub dxgk_ddi_submit_command:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgSubmitCommand) -> NtStatusRaw>,
@@ -6268,7 +6352,16 @@ unsafe extern "system" fn dxgk_ddi_release_swizzling_range(
     klog::record(b"REL_SWIZ", range_id as u64, 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
-unsafe extern "system" fn dxgk_ddi_patch(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_patch(
+    _adapter: Pvoid,
+    args: *const DxgkArgPatch,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let dma_size = unsafe { (*args).dma_buffer_size };
+    let fence_id = unsafe { (*args).submission_fence_id };
+    klog::record(b"Patch", dma_size as u64, fence_id as u64, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
