@@ -2028,7 +2028,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPreemptCommand) -> NtStatusRaw>,
     /// `+0x0e0` (slot 28): `DxgkDdiBuildPagingBuffer`
     pub dxgk_ddi_build_paging_buffer:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgBuildPagingBuffer) -> NtStatusRaw>,
     /// `+0x0e8` (slot 29): `DxgkDdiSetPalette`
     pub dxgk_ddi_set_palette:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPalette) -> NtStatusRaw>,
@@ -5472,13 +5472,13 @@ unsafe extern "system" fn dxgk_ddi_destroy_context(h_context: Pvoid) -> NtStatus
 
 unsafe extern "system" fn dxgk_ddi_build_paging_buffer(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgBuildPagingBuffer,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
-    let arg = unsafe { &*args.cast::<DxgkArgBuildPagingBuffer>() };
+    let arg = unsafe { &*args };
     match arg.operation {
         11 => {
             // DXGK_OPERATION_UPDATE_PAGE_TABLE: write native Blackwell Ver3 PDEs/dual-PDE0s/PTEs.
