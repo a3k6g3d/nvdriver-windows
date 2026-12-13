@@ -1248,6 +1248,34 @@ const _: () = assert!(size_of::<DxgkPreStartInfo>() == 8);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, input) == 0);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, output) == 4);
 
+/// WDDM `DXGK_GPUCLOCKDATA_FLAGS` (slot 87, `DxgkDdiCalibrateGpuClock`).
+///
+/// Layout: union {struct {UINT ContextManagementProcessor:1, Reserved:31}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkGpuClockDataFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkGpuClockDataFlags>() == 4);
+
+/// WDDM `DXGK_GPUCLOCKDATA` / `DXGKARG_CALIBRATEGPUCLOCK` (slot 87, `DxgkDdiCalibrateGpuClock`).
+///
+/// Layout: GpuFrequency u64@0, GpuClockCounter u64@8, CpuClockCounter u64@16,
+///         Flags u32@24 (WDDM 2.4+). Total: 28B padded to 32B.
+#[repr(C)]
+pub struct DxgkGpuClockData {
+    pub gpu_frequency: u64,
+    pub gpu_clock_counter: u64,
+    pub cpu_clock_counter: u64,
+    pub flags: DxgkGpuClockDataFlags,
+}
+
+const _: () = assert!(size_of::<DxgkGpuClockData>() == 32);
+const _: () = assert!(offset_of!(DxgkGpuClockData, gpu_frequency) == 0);
+const _: () = assert!(offset_of!(DxgkGpuClockData, gpu_clock_counter) == 8);
+const _: () = assert!(offset_of!(DxgkGpuClockData, cpu_clock_counter) == 16);
+const _: () = assert!(offset_of!(DxgkGpuClockData, flags) == 24);
+
 /// WDDM `DXGK_SET_TIMING_FLAGS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
 ///
 /// Layout: union {struct {UINT Reserved}; UINT Value} = 4 bytes.
@@ -2479,7 +2507,7 @@ pub struct DriverInitializationData {
     pub _reserved_2b0: Pvoid,
     /// `+0x2b8` (slot 87): `DxgkDdiCalibrateGpuClock` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_calibrate_gpu_clock:
-        Option<unsafe extern "system" fn(Pvoid, u32, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, u32, *mut DxgkGpuClockData) -> NtStatusRaw>,
     /// `+0x2c0..+0x2c8`: `FormatHistoryBuffer`, `RenderGdi` (2 slots)
     pub dxgk_ddi_format_history_buffer:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -9548,13 +9576,13 @@ unsafe extern "system" fn dxgk_ddi_calibrate_gpu_clock(
     adapter: Pvoid,
     node_ordinal: u32,
     engine_ordinal: u32,
-    clock_calibration: Pvoid,
+    clock_data: *mut DxgkGpuClockData,
 ) -> NtStatusRaw {
-    if adapter.is_null() || clock_calibration.is_null() {
+    if adapter.is_null() || clock_data.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &*adapter.cast::<WddmAdapterContext>() };
-    unsafe { clock::calibrate(ctx, node_ordinal, engine_ordinal, clock_calibration.cast()) }
+    unsafe { clock::calibrate(ctx, node_ordinal, engine_ordinal, clock_data.cast::<u8>()) }
 }
 
 unsafe extern "system" fn dxgk_ddi_set_stable_power_state(
