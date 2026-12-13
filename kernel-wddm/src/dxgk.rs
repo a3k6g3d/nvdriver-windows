@@ -884,6 +884,20 @@ const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, current_fence) == 0);
 const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, node_ordinal) == 8);
 const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, engine_ordinal) == 12);
 
+/// WDDM `DXGKARG_RESETENGINE` (`+0x00`: `NodeOrdinal` [in],
+/// `+0x04`: `EngineOrdinal` [in], `+0x08`: `LastAbortedFenceId` [out]).
+#[repr(C)]
+pub struct DxgkArgResetEngine {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub last_aborted_fence_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgResetEngine>() == 12);
+const _: () = assert!(offset_of!(DxgkArgResetEngine, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgResetEngine, engine_ordinal) == 4);
+const _: () = assert!(offset_of!(DxgkArgResetEngine, last_aborted_fence_id) == 8);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1626,7 +1640,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_query_engine_status:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x250` (slot 74): `DxgkDdiResetEngine`
-    pub dxgk_ddi_reset_engine: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_reset_engine:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgResetEngine) -> NtStatusRaw>,
     /// `+0x258` (slot 75): `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`
     pub dxgk_ddi_stop_device_and_release_post_display_ownership:
         Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
@@ -3439,13 +3454,12 @@ unsafe extern "system" fn dxgk_ddi_query_engine_status(
 }
 unsafe extern "system" fn dxgk_ddi_reset_engine(
     miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    p_args: *mut DxgkArgResetEngine,
 ) -> NtStatusRaw {
-    // DXGKARG_RESETENGINE: +0x00 NodeOrdinal, +0x04 EngineOrdinal, +0x08 LastAbortedFenceId
     if !p_args.is_null() {
-        let w = p_args.cast::<u32>();
-        let node = unsafe { *w.add(0) };
-        let eng = unsafe { *w.add(1) };
+        let args = unsafe { &mut *p_args };
+        let node = args.node_ordinal;
+        let eng = args.engine_ordinal;
         let mut last_fence = 0u32;
         if !miniport_device_context.is_null() {
             let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
@@ -3476,7 +3490,7 @@ unsafe extern "system" fn dxgk_ddi_reset_engine(
                 }
             }
         }
-        unsafe { *w.add(2) = last_fence };
+        args.last_aborted_fence_id = last_fence;
         klog::record(
             b"ResetEng",
             u64::from(node),
