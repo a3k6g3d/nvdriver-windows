@@ -941,6 +941,28 @@ pub struct DxgkArgRecommendVidPnTopology {
 const _: () = assert!(size_of::<DxgkArgRecommendVidPnTopology>() == 8);
 const _: () = assert!(offset_of!(DxgkArgRecommendVidPnTopology, h_vid_pn_topology) == 0);
 
+/// WDDM `D3DKMDT_VIDPN_HW_CAPABILITY` — 32-bit bitfield:
+/// bit 0: DriverRotation, bit 1: DriverScaling, bit 2: DriverCloning,
+/// bit 3: DriverColorConvert, bit 4: DriverLinkedAdapaterOutput,
+/// bit 5: DriverRemoteDisplay, bits 6-31: Reserved.
+pub type DxgkVidPnHWCaps = u32;
+
+/// WDDM `DXGKARG_QUERYVIDPNHWCAPABILITY` (`+0x00`: `hFunctionalVidPn`,
+/// `+0x08`: `SourceId`, `+0x0c`: `TargetId`, `+0x10`: `VidPnHWCaps`).
+#[repr(C)]
+pub struct DxgkArgQueryVidPnHWCaps {
+    pub h_functional_vid_pn: DxgkHVIDPN,
+    pub source_id: u32,
+    pub target_id: u32,
+    pub vid_pn_hw_caps: DxgkVidPnHWCaps,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryVidPnHWCaps>() == 24);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, h_functional_vid_pn) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, source_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, target_id) == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, vid_pn_hw_caps) == 16);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1736,7 +1758,7 @@ pub struct DriverInitializationData {
     pub _reserved_1e0_230: [Pvoid; 10],
     /// `+0x230` (slot 70): `DxgkDdiQueryVidPnHWCapability`
     pub dxgk_ddi_query_vid_pn_hw_capability:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryVidPnHWCaps) -> NtStatusRaw>,
     /// `+0x238` (slot 71): `DxgkDdiSetPowerComponentFState`
     pub _reserved_238: Pvoid,
     /// `+0x240` (slot 72): `DxgkDdiQueryDependentEngineGroup`
@@ -8465,9 +8487,19 @@ unsafe extern "system" fn dxgk_ddi_close_allocation(
 
 unsafe extern "system" fn dxgk_ddi_query_vid_pn_hw_capability(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkArgQueryVidPnHWCaps,
 ) -> NtStatusRaw {
-    klog::record(b"VidPnHW", 0, 0, 0, 0);
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &mut *args };
+    klog::record(
+        b"VidPnHW",
+        arg.h_functional_vid_pn as u64,
+        u64::from(arg.source_id),
+        u64::from(arg.target_id),
+        u64::from(arg.vid_pn_hw_caps),
+    );
     NtStatus::SUCCESS.raw()
 }
 
