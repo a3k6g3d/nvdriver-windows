@@ -999,6 +999,35 @@ const _: () =
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_virtual_address) == 96);
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_umd_private_data_size) == 104);
 
+/// WDDM `DXGKARG_GETNODEMETADATA` (slot 83, `DxgkDdiGetNodeMetadata`).
+///
+/// Layout verified from `d3dkmdt_ros8.h` L2056-2073 (clean-room).
+/// `DXGKARG_GETNODEMETADATA` is a typedef alias for `DXGK_NODEMETADATA`.
+/// C sizeof = 74 (0x4a) per WDK, but repr(C) pads to 76 for u32 alignment.
+/// We use `#[repr(C, packed)]` to match the exact WDK layout.
+///
+/// ```text
+/// +0x00  EngineType          u32        (DXGK_ENGINE_TYPE)
+/// +0x04  FriendlyName        [u16; 32]  (WCHAR, 64 bytes)
+/// +0x44  Flags               u32        (DXGK_NODEMETADATA_FLAGS, WDDM 2.2+)
+/// +0x48  GpuMmuSupported     u8         (BOOLEAN, WDDM 2.0+)
+/// +0x49  IoMmuSupported      u8         (BOOLEAN, WDDM 2.0+)
+/// ```
+#[repr(C, packed)]
+pub struct DxgkArgGetNodeMetadata {
+    pub engine_type: u32,
+    pub friendly_name: [u16; 32],
+    pub flags: u32,
+    pub gpu_mmu_supported: u8,
+    pub io_mmu_supported: u8,
+}
+
+const _: () = assert!(size_of::<DxgkArgGetNodeMetadata>() == 74);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, engine_type) == 0);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, friendly_name) == 4);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, flags) == 68);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, gpu_mmu_supported) == 72);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, io_mmu_supported) == 73);
 /// WDDM `DXGKARG_COLLECTDBGINFO_EXT` (slot 35 extension, `DxgkDdiCollectDbgInfo`).
 ///
 /// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3571-3581.
@@ -1912,7 +1941,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, u32) -> NtStatusRaw>,
     /// `+0x298` (slot 83): `DxgkDdiGetNodeMetadata`
     pub dxgk_ddi_get_node_metadata:
-        Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkArgGetNodeMetadata) -> NtStatusRaw>,
     /// `+0x2a0` (slot 84): `DxgkDdiSetPowerPState`
     pub _reserved_2a0: Pvoid,
     /// `+0x2a8` (slot 85): `DxgkDdiControlInterrupt2` (8-byte struct passed by value in `RDX`)
@@ -6275,13 +6304,18 @@ unsafe extern "system" fn dxgk_ddi_notify_surprise_removal(
 unsafe extern "system" fn dxgk_ddi_get_node_metadata(
     _adapter: Pvoid,
     node_ordinal_and_adapter_index: u32,
-    node_metadata: Pvoid,
+    node_metadata: *mut DxgkArgGetNodeMetadata,
 ) -> NtStatusRaw {
     if node_metadata.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    // Exact x64 WDK `sizeof(DXGK_NODEMETADATA) == 0x4a`.
-    let out = unsafe { core::slice::from_raw_parts_mut(node_metadata.cast::<u8>(), 0x4a) };
+    // fill_node_metadata expects a raw byte slice; cast the typed pointer.
+    let out = unsafe {
+        core::slice::from_raw_parts_mut(
+            node_metadata.cast::<u8>(),
+            size_of::<DxgkArgGetNodeMetadata>(),
+        )
+    };
     let node_ordinal = node_ordinal_and_adapter_index & 0xffff;
     let st = match fill_node_metadata(node_ordinal, out) {
         Ok(()) => NtStatus::SUCCESS.raw(),
