@@ -1086,6 +1086,30 @@ const _: () = assert!(size_of::<DxgkArgSetTargetGamma>() == 32);
 const _: () = assert!(offset_of!(DxgkArgSetTargetGamma, target_id) == 0);
 const _: () = assert!(offset_of!(DxgkArgSetTargetGamma, gamma_ramp) == 8);
 
+/// WDDM `DXGKARG_SETPOINTERSHAPE` (`d3dkmddi.h`): `Flags`, `Width`, `Height`, `Pitch`,
+/// `VidPnSourceId`, `pPixels`, `XHot`, `YHot`.
+#[repr(C)]
+pub struct DxgkArgSetPointerShape {
+    pub flags: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub vid_pn_source_id: u32,
+    pub _pad: u32,
+    pub pixels: Pvoid,
+    pub x_hot: u32,
+    pub y_hot: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetPointerShape>() == 40);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, width) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, height) == 8);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, pitch) == 12);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, vid_pn_source_id) == 16);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, pixels) == 24);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, x_hot) == 32);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, y_hot) == 36);
+
 /// WDDM `DXGK_ENUM_PIVOT` (`d3dkmddi.h` L782-786): `VidPnSourceId`,
 /// `VidPnTargetId`.
 #[repr(C)]
@@ -1564,7 +1588,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_set_pointer_position:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x0f8` (slot 31): `DxgkDdiSetPointerShape`
-    pub dxgk_ddi_set_pointer_shape: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_pointer_shape:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPointerShape) -> NtStatusRaw>,
     /// `+0x100` (slot 32): `DxgkDdiResetFromTimeout`
     pub dxgk_ddi_reset_from_timeout: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x108` (slot 33): `DxgkDdiRestartFromTimeout`
@@ -8233,7 +8258,24 @@ unsafe extern "system" fn dxgk_ddi_set_pointer_position(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_pointer_shape(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_set_pointer_shape(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetPointerShape,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let flags = unsafe { (*args).flags };
+    let width = unsafe { (*args).width };
+    let height = unsafe { (*args).height };
+    let source_id = unsafe { (*args).vid_pn_source_id };
+    klog::record(
+        b"PtrShp",
+        source_id as u64,
+        flags as u64,
+        width as u64,
+        height as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
