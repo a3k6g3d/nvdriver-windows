@@ -1012,6 +1012,26 @@ const _: () = assert!(
     ) == 8
 );
 
+/// WDDM `DXGKARG_QUERYENGINESTATUS` (12 bytes): the node and engine whose
+/// progress is queried, and the `DXGK_ENGINESTATUS` the miniport fills in.
+/// `DXGK_ENGINESTATUS` is a 4-byte union of `{Responsive:1, Reserved:31}` and
+/// `Value:u32`, so it is modelled as a plain `u32` here.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgQueryEngineStatus {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub engine_status: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryEngineStatus>() == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, engine_ordinal) == 4);
+const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, engine_status) == 8);
+
+/// `DXGK_ENGINESTATUS.Responsive` bit (bit 0 of the union `Value`).
+const DXGK_ENGINESTATUS_RESPONSIVE: u32 = 1;
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1803,7 +1823,7 @@ pub struct DriverInitializationData {
     >,
     /// `+0x248` (slot 73): `DxgkDdiQueryEngineStatus`
     pub dxgk_ddi_query_engine_status:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryEngineStatus) -> NtStatusRaw>,
     /// `+0x250` (slot 74): `DxgkDdiResetEngine`
     pub dxgk_ddi_reset_engine:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgResetEngine) -> NtStatusRaw>,
@@ -4014,12 +4034,11 @@ unsafe extern "system" fn dxgk_ddi_query_dependent_engine_group(
 }
 unsafe extern "system" fn dxgk_ddi_query_engine_status(
     miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    p_args: *mut DxgkArgQueryEngineStatus,
 ) -> NtStatusRaw {
     if !miniport_device_context.is_null() && !p_args.is_null() {
-        // DXGKARG_QUERYENGINESTATUS: +0x00 NodeOrdinal, +0x04 EngineOrdinal, +0x08 EngineStatus (bit 0 = Responsive)
-        let w = p_args.cast::<u32>();
-        let (node, engine) = unsafe { (*w, *w.add(1)) };
+        let args = unsafe { &mut *p_args };
+        let (node, engine) = (args.node_ordinal, args.engine_ordinal);
         let Some(i) = gp_lane(node, engine) else {
             return NtStatus::SUCCESS.raw();
         };
@@ -4033,7 +4052,7 @@ unsafe extern "system" fn dxgk_ddi_query_engine_status(
             let now = unsafe { crate::nt::KeQueryPerformanceCounter(&mut hz) };
             (ctx.tracking[i].progress(), now)
         };
-        unsafe { *w.add(2) = p.status(*w.add(2), now, hz) };
+        args.engine_status = p.status(args.engine_status, now, hz);
     }
     NtStatus::SUCCESS.raw()
 }
