@@ -1233,6 +1233,82 @@ pub struct DxgkArgQueryConnectionChange {
 const _: () = assert!(size_of::<DxgkArgQueryConnectionChange>() == 24);
 const _: () = assert!(offset_of!(DxgkArgQueryConnectionChange, connection_change) == 0);
 
+/// WDDM `DXGK_SET_TIMING_FLAGS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: union {struct {UINT Reserved}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkSetTimingFlags {
+    pub reserved: u32,
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetTimingFlags>() == 4);
+
+/// WDDM `DXGK_SET_TIMING_RESULTS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: union {struct {UINT ConnectionStatusChanges:1, Reserved:31}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkSetTimingResults {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetTimingResults>() == 4);
+
+/// WDDM `DXGK_SET_TIMING_PATH_INFO` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: {VidPnTargetId u32@0, OutputColorSpace u32@4, SelectedWireFormat u32@8,
+///          InputFlags u32@12, OutputFlags u32@16, pad u32@20,
+///          TargetState DxgkConnectionChange@24(24B), DiagnosticInfo u32@48, pad u32@52} = 56 bytes.
+#[repr(C)]
+pub struct DxgkSetTimingPathInfo {
+    pub vid_pn_target_id: u32,
+    pub output_color_space: u32,
+    pub selected_wire_format: u32,
+    pub input_flags: u32,
+    pub output_flags: u32,
+    pub _pad0: u32,
+    pub target_state: DxgkConnectionChange,
+    pub diagnostic_info: u32,
+    pub _pad1: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetTimingPathInfo>() == 56);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, vid_pn_target_id) == 0);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, output_color_space) == 4);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, selected_wire_format) == 8);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, input_flags) == 12);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, output_flags) == 16);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, _pad0) == 20);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, target_state) == 24);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, diagnostic_info) == 48);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, _pad1) == 52);
+
+/// WDDM `DXGKARG_SETTIMINGSFROMVIDPN` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: {hFunctionalVidPn HANDLE@0(8B ptr), SetFlags DxgkSetTimingFlags@8(4B),
+///          pad u32@12, pResultsFlags *DxgkSetTimingResults@16(8B ptr),
+///          PathCount u32@24(4B), pad u32@28,
+///          pSetTimingPathInfo *DxgkSetTimingPathInfo@32(8B ptr)} = 40 bytes.
+#[repr(C)]
+pub struct DxgkArgSetTimingsFromVidPn {
+    pub h_functional_vid_pn: *mut core::ffi::c_void,
+    pub set_flags: DxgkSetTimingFlags,
+    pub _pad0: u32,
+    pub p_results_flags: *mut DxgkSetTimingResults,
+    pub path_count: u32,
+    pub _pad1: u32,
+    pub p_set_timing_path_info: *mut DxgkSetTimingPathInfo,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTimingsFromVidPn>() == 40);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, h_functional_vid_pn) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, set_flags) == 8);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, _pad0) == 12);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, p_results_flags) == 16);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, path_count) == 24);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, _pad1) == 28);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, p_set_timing_path_info) == 32);
+
 /// WDDM `DXGKARG_PATCH` (slot 25, `DxgkDdiPatch`).
 ///
 /// Layout (x64, 120 bytes):
@@ -2460,7 +2536,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x3b8` (slot 119): `DxgkDdiSetTimingsFromVidPn` (mandatory in WDDM 2.2+)
     pub dxgk_ddi_set_timings_from_vid_pn:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTimingsFromVidPn) -> NtStatusRaw>,
     /// `+0x3c0` (slot 120): `DxgkDdiSetTargetGamma`
     pub dxgk_ddi_set_target_gamma:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTargetGamma) -> NtStatusRaw>,
@@ -9315,8 +9391,20 @@ unsafe extern "system" fn dxgk_ddi_reset_hw_engine(adapter: Pvoid, args: Pvoid) 
 
 unsafe extern "system" fn dxgk_ddi_set_timings_from_vid_pn(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkArgSetTimingsFromVidPn,
 ) -> NtStatusRaw {
+    if !args.is_null() {
+        unsafe {
+            let arg = &*args;
+            klog::record(
+                b"SetTimingsFromVidPn",
+                arg.h_functional_vid_pn as u64,
+                arg.path_count as u64,
+                arg.p_set_timing_path_info as u64,
+                0,
+            );
+        }
+    }
     NtStatus::SUCCESS.raw()
 }
 
