@@ -1083,12 +1083,7 @@ const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot_type
 const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot) == 0xc);
 
 /// `D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE` (`d3dkmdt.h` L1303-1312).
-const EPT_UNINITIALIZED: u32 = 0;
 const EPT_VIDPN_SOURCE: u32 = 1;
-const EPT_VIDPN_TARGET: u32 = 2;
-const EPT_SCALING: u32 = 3;
-const EPT_ROTATION: u32 = 4;
-const EPT_NO_PIVOT: u32 = 5;
 
 /// WDDM `DXGKARG_CREATEPROCESS` (`+0x00`: `hDxgkProcess`, `+0x08`: `hKmdProcess` out, `+0x10`: `Flags`).
 #[repr(C)]
