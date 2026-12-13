@@ -1121,6 +1121,23 @@ const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, range_id) == 12);
 const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, segment_id) == 16);
 const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, range_size) == 24);
 const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, cpu_translated_address) == 32);
+
+/// WDDM `DXGKARG_RELEASESWIZZLINGRANGE` (slot 24, `DxgkDdiReleaseSwizzlingRange`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L2259-2264.
+/// Total size: 16 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgReleaseSwizzlingRange {
+    pub h_allocation: *mut c_void,
+    pub private_driver_data: u32,
+    pub range_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgReleaseSwizzlingRange>() == 16);
+const _: () = assert!(offset_of!(DxgkArgReleaseSwizzlingRange, h_allocation) == 0);
+const _: () = assert!(offset_of!(DxgkArgReleaseSwizzlingRange, private_driver_data) == 8);
+const _: () = assert!(offset_of!(DxgkArgReleaseSwizzlingRange, range_id) == 12);
+
 /// WDDM `DXGKARG_COLLECTDBGINFO_EXT` (slot 35 extension, `DxgkDdiCollectDbgInfo`).
 ///
 /// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3571-3581.
@@ -1915,9 +1932,9 @@ pub struct DriverInitializationData {
     /// `+0x0b8` (slot 23): `DxgkDdiAcquireSwizzlingRange`
     pub dxgk_ddi_acquire_swizzling_range:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgAcquireSwizzlingRange) -> NtStatusRaw>,
-    pub dxgk_ddi_release_swizzling_range:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x0c8` (slot 25): `DxgkDdiPatch`
+    pub dxgk_ddi_release_swizzling_range: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgReleaseSwizzlingRange) -> NtStatusRaw,
+    >,
     pub dxgk_ddi_patch: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x0d0` (slot 26): `DxgkDdiSubmitCommand` (non-paged)
     pub dxgk_ddi_submit_command:
@@ -6242,11 +6259,15 @@ unsafe extern "system" fn dxgk_ddi_acquire_swizzling_range(
 
 unsafe extern "system" fn dxgk_ddi_release_swizzling_range(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgReleaseSwizzlingRange,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let range_id = unsafe { (*args).range_id };
+    klog::record(b"REL_SWIZ", range_id as u64, 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
-
 unsafe extern "system" fn dxgk_ddi_patch(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
     NtStatus::SUCCESS.raw()
 }
