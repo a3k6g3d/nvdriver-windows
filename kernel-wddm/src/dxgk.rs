@@ -1059,6 +1059,33 @@ const _: () = assert!(offset_of!(DxgkArgCommitVidPn, affected_vid_pn_source_id) 
 const _: () = assert!(offset_of!(DxgkArgCommitVidPn, h_primary_allocation) == 0x10);
 const _: () = assert!(offset_of!(DxgkArgCommitVidPn, monitor_connectivity_checks) == 0x18);
 
+/// WDDM `D3DKMDT_GAMMA_RAMP` header (first 24 bytes): `Type`, `DataSize`, `Data` union pointer.
+/// `Type` is a `D3DDDI_GAMMARAMP_TYPE` enum (UNINITIALIZED=0, DEFAULT=1, RGB256x3x16=2, DXGI_1=3, MATRIX_3x4=4, MATRIX_V2=5).
+#[repr(C)]
+pub struct DxgkGammaRampHeader {
+    pub ramp_type: u32,
+    pub _pad: u32,
+    pub data_size: usize,
+    pub data: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkGammaRampHeader>() == 24);
+const _: () = assert!(offset_of!(DxgkGammaRampHeader, ramp_type) == 0);
+const _: () = assert!(offset_of!(DxgkGammaRampHeader, data_size) == 8);
+const _: () = assert!(offset_of!(DxgkGammaRampHeader, data) == 16);
+
+/// WDDM `DXGKARG_SETTARGETGAMMA` (`d3dkmddi.h`): `TargetId`, `GammaRamp`.
+#[repr(C)]
+pub struct DxgkArgSetTargetGamma {
+    pub target_id: u32,
+    pub _pad: u32,
+    pub gamma_ramp: DxgkGammaRampHeader,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTargetGamma>() == 32);
+const _: () = assert!(offset_of!(DxgkArgSetTargetGamma, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTargetGamma, gamma_ramp) == 8);
+
 /// WDDM `DXGK_ENUM_PIVOT` (`d3dkmddi.h` L782-786): `VidPnSourceId`,
 /// `VidPnTargetId`.
 #[repr(C)]
@@ -1723,7 +1750,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_set_timings_from_vid_pn:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x3c0` (slot 120): `DxgkDdiSetTargetGamma`
-    pub dxgk_ddi_set_target_gamma: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_target_gamma:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTargetGamma) -> NtStatusRaw>,
     /// `+0x3c8` (slot 121): `DxgkDdiSetTargetContentType`
     pub dxgk_ddi_set_target_content_type:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -8452,7 +8480,16 @@ unsafe extern "system" fn dxgk_ddi_set_timings_from_vid_pn(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_target_gamma(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_set_target_gamma(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetTargetGamma,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let target_id = unsafe { (*args).target_id };
+    let ramp_type = unsafe { (*args).gamma_ramp.ramp_type };
+    klog::record(b"GammaTgt", target_id as u64, ramp_type as u64, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
