@@ -991,6 +991,27 @@ const _: () = assert!(offset_of!(DxgkArgResetEngine, node_ordinal) == 0);
 const _: () = assert!(offset_of!(DxgkArgResetEngine, engine_ordinal) == 4);
 const _: () = assert!(offset_of!(DxgkArgResetEngine, last_aborted_fence_id) == 8);
 
+/// WDDM `DXGKARG_QUERYDEPENDENTENGINEGROUP` (12 bytes): the node and engine
+/// whose dependent node ordinal mask is requested, and the mask the miniport
+/// fills in (a bit set for each node the engine depends on).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgQueryDependentEngineGroup {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub dependent_node_ordinal_mask: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryDependentEngineGroup>() == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, engine_ordinal) == 4);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgQueryDependentEngineGroup,
+        dependent_node_ordinal_mask
+    ) == 8
+);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1568,19 +1589,6 @@ pub struct DxgkArgSubmitCommandToHwQueue {
     pub hw_queue_progress_fence_cpu_va: Pvoid,
 }
 
-#[repr(C)]
-struct QueryCurrentFence {
-    current_fence: u32,
-    node_ordinal: u32,
-    engine_ordinal: u32,
-}
-
-#[repr(C)]
-struct QueryDependentEngineGroup {
-    node_ordinal: u32,
-    engine_ordinal: u32,
-    dependent_node_ordinal_mask: u64,
-}
 
 /// Exact x64 WDK `DXGKARG_SIGNALMONITOREDFENCE` (`d3dkmddi.h:5731`, `0x50` B).
 #[repr(C)]
@@ -1790,8 +1798,9 @@ pub struct DriverInitializationData {
     /// `+0x238` (slot 71): `DxgkDdiSetPowerComponentFState`
     pub _reserved_238: Pvoid,
     /// `+0x240` (slot 72): `DxgkDdiQueryDependentEngineGroup`
-    pub dxgk_ddi_query_dependent_engine_group:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_query_dependent_engine_group: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryDependentEngineGroup) -> NtStatusRaw,
+    >,
     /// `+0x248` (slot 73): `DxgkDdiQueryEngineStatus`
     pub dxgk_ddi_query_engine_status:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -2174,12 +2183,6 @@ const _: () = {
             hw_queue_progress_fence_cpu_va
         ) == 0x38
     );
-    assert!(size_of::<QueryCurrentFence>() == 0x0c);
-    assert!(offset_of!(QueryCurrentFence, current_fence) == 0x00);
-    assert!(offset_of!(QueryCurrentFence, node_ordinal) == 0x04);
-    assert!(offset_of!(QueryCurrentFence, engine_ordinal) == 0x08);
-    assert!(size_of::<QueryDependentEngineGroup>() == 0x10);
-    assert!(offset_of!(QueryDependentEngineGroup, dependent_node_ordinal_mask) == 0x08);
 
     assert!(size_of::<DxgkStartInfo>() == 0x1c);
     assert!(offset_of!(DxgkStartInfo, adapter_luid_low) == 0x14);
@@ -3996,13 +3999,16 @@ unsafe extern "system" fn dxgk_ddi_set_power_state(
 
 unsafe extern "system" fn dxgk_ddi_reset_device(_miniport_device_context: Pvoid) {}
 unsafe extern "system" fn dxgk_ddi_query_dependent_engine_group(
-    miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    _miniport_device_context: Pvoid,
+    p_args: *mut DxgkArgQueryDependentEngineGroup,
 ) -> NtStatusRaw {
-    if !miniport_device_context.is_null() && !p_args.is_null() {
-        let args = unsafe { &mut *p_args.cast::<QueryDependentEngineGroup>() };
+    if !p_args.is_null() {
+        let args = unsafe { &mut *p_args };
+        // 1419a9830: the dependent mask comes from the active inventory.
+        // The WDK arg's mask is u32 at +0x08.
         args.dependent_node_ordinal_mask =
-            nv_win_core::rmapi::dependent_nodes(args.node_ordinal).unwrap_or(0);
+            (nv_win_core::rmapi::dependent_nodes(args.node_ordinal).unwrap_or(0) as u32)
+            .max(1u32.checked_shl(args.node_ordinal).unwrap_or(0));
     }
     NtStatus::SUCCESS.raw()
 }
