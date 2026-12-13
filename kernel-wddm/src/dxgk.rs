@@ -1601,9 +1601,11 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_create_device:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateDevice) -> NtStatusRaw>,
     /// `+0x098` (slot 19): `DxgkDdiCreateAllocation` (`0x141889f60`)
-    pub dxgk_ddi_create_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_create_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateAllocation) -> NtStatusRaw>,
     /// `+0x0a0` (slot 20): `DxgkDdiDestroyAllocation` (`0x14188b710`)
-    pub dxgk_ddi_destroy_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_destroy_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDestroyAllocation) -> NtStatusRaw>,
     /// `+0x0a8` (slot 21): `DxgkDdiDescribeAllocation` (`0x14188b4b0`)
     pub dxgk_ddi_describe_allocation:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -4796,14 +4798,14 @@ fn allocation_status(status: NtStatus) -> NtStatus {
 
 unsafe extern "system" fn dxgk_ddi_create_allocation(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgCreateAllocation,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let adapter_ptr = miniport_device_context.cast::<WddmAdapterContext>();
     let ctx = unsafe { &mut *adapter_ptr };
-    let arg = unsafe { &mut *args.cast::<DxgkArgCreateAllocation>() };
+    let arg = unsafe { &mut *args };
     if !ctx.access.running() {
         arg.h_resource = core::ptr::null_mut();
         return NtStatus::NO_MEMORY.raw();
@@ -4941,13 +4943,13 @@ unsafe fn release_allocation_record(ctx: *mut WddmAdapterContext, h_alloc: Pvoid
 
 unsafe extern "system" fn dxgk_ddi_destroy_allocation(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgDestroyAllocation,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::SUCCESS.raw();
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
-    let arg = unsafe { &*args.cast::<DxgkArgDestroyAllocation>() };
+    let arg = unsafe { &*args };
     if arg.num_allocations > 0 && !arg.p_allocation_list.is_null() {
         let list = unsafe {
             core::slice::from_raw_parts(arg.p_allocation_list, arg.num_allocations as usize)
