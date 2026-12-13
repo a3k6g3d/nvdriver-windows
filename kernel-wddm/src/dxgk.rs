@@ -1212,11 +1212,21 @@ pub struct DxgkArgOpenAllocation {
     pub flags: u32,
 }
 
+/// Exact x64 WDK `DXGKARG_CLOSEALLOCATION` (`0x10` B).
+#[repr(C)]
+pub struct DxgkArgCloseAllocation {
+    pub num_allocations: u32,
+    pub _pad0: u32,
+    pub p_open_handle_list: *const Pvoid,
+}
+
 const _: () = {
     assert!(core::mem::offset_of!(DxgkArgCreateAllocation, p_allocation_info) == 0x10);
     assert!(core::mem::offset_of!(DxgkArgDestroyAllocation, p_allocation_list) == 0x08);
     assert!(core::mem::offset_of!(DxgkOpenAllocationInfo, h_device_specific_allocation) == 0x18);
     assert!(size_of::<DxgkOpenAllocationInfo>() == 0x20);
+    assert!(core::mem::offset_of!(DxgkArgCloseAllocation, p_open_handle_list) == 0x08);
+    assert!(size_of::<DxgkArgCloseAllocation>() == 0x10);
 };
 
 /// WDDM `DXGKARG_DESCRIBEALLOCATION` subset (`+0x00`: `hAllocation`, `+0x08`: `Width`, `+0x0c`: `Height`, `+0x10`: `Format`).
@@ -1537,9 +1547,11 @@ pub struct DriverInitializationData {
     /// `+0x190` (slot 50): `DxgkDdiDestroyDevice`
     pub dxgk_ddi_destroy_device: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x198` (slot 51): `DxgkDdiOpenAllocation`
-    pub dxgk_ddi_open_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_open_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgOpenAllocation) -> NtStatusRaw>,
     /// `+0x1a0` (slot 52): `DxgkDdiCloseAllocation`
-    pub dxgk_ddi_close_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_close_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCloseAllocation) -> NtStatusRaw>,
     /// `+0x1a8` (slot 53): `DxgkDdiRender`
     pub dxgk_ddi_render: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x1b0` (slot 54): `DxgkDdiPresent`
@@ -4018,11 +4030,14 @@ unsafe extern "system" fn dxgk_ddi_describe_allocation(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_open_allocation(h_device: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_open_allocation(
+    h_device: Pvoid,
+    args: *mut DxgkArgOpenAllocation,
+) -> NtStatusRaw {
     if h_device.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    let arg = unsafe { &*args.cast::<DxgkArgOpenAllocation>() };
+    let arg = unsafe { &*args };
     if arg.num_allocations > 0 && !arg.p_open_allocation.is_null() {
         let list = unsafe {
             core::slice::from_raw_parts_mut(arg.p_open_allocation, arg.num_allocations as usize)
@@ -5813,7 +5828,15 @@ unsafe extern "system" fn dxgk_ddi_recommend_vid_pn_topology(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_close_allocation(_device: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_close_allocation(
+    _device: Pvoid,
+    args: *const DxgkArgCloseAllocation,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &*args };
+    klog::record(b"CloseAlloc", u64::from(arg.num_allocations), 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
