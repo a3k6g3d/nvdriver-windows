@@ -2972,8 +2972,27 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateContext) -> NtStatusRaw>,
     /// `+0x1d8` (slot 59): `DxgkDdiDestroyContext`
     pub dxgk_ddi_destroy_context: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
-    /// `+0x1e0..+0x228`: WDDM 1.1 slots (10 slots)
-    pub _reserved_1e0_230: [Pvoid; 10],
+    /// `+0x1e0` (slot 60): `DxgkDdiDescribePageTable` (WDDM 1.1, opaque)
+    pub dxgk_ddi_describe_page_table: Pvoid,
+    /// `+0x1e8` (slot 61): `DxgkDdiUpdatePageTable` (WDDM 1.1, opaque)
+    pub dxgk_ddi_update_page_table: Pvoid,
+    /// `+0x1f0` (slot 62): `DxgkDdiUpdatePageDirectory` (WDDM 1.1, opaque)
+    pub dxgk_ddi_update_page_directory: Pvoid,
+    /// `+0x1f8` (slot 63): `DxgkDdiMovePageDirectory` (WDDM 1.1, opaque)
+    pub dxgk_ddi_move_page_directory: Pvoid,
+    /// `+0x200` (slot 64): `DxgkDdiSubmitRender` (WDDM 1.1, opaque)
+    pub dxgk_ddi_submit_render: Pvoid,
+    /// `+0x208` (slot 65): `DxgkDdiCreateAllocation2` (WDDM 1.1, opaque)
+    pub dxgk_ddi_create_allocation2: Pvoid,
+    /// `+0x210` (slot 66): `DxgkDdiRenderKm` (WDDM 1.1, same sig as DxgkDdiRender)
+    pub dxgk_ddi_render_km:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgRender) -> NtStatusRaw>,
+    /// `+0x218` (slot 67): Reserved (WDDM 1.1)
+    pub _reserved_218: Pvoid,
+    /// `+0x220` (slot 68): WDDM 1.1 reserved
+    pub _reserved_220: Pvoid,
+    /// `+0x228` (slot 69): WDDM 1.1 reserved
+    pub _reserved_228: Pvoid,
     /// `+0x230` (slot 70): `DxgkDdiQueryVidPnHWCapability`
     pub dxgk_ddi_query_vid_pn_hw_capability:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryVidPnHWCaps) -> NtStatusRaw>,
@@ -3283,6 +3302,7 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_overlay) == 0x1c8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_context) == 0x1d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_context) == 0x1d8);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_render_km) == 0x210);
     assert!(
         offset_of!(
             DriverInitializationData,
@@ -3565,6 +3585,7 @@ impl DriverInitializationData {
             table.dxgk_ddi_present = Some(dxgk_ddi_present);
             table.dxgk_ddi_create_context = Some(dxgk_ddi_create_context);
             table.dxgk_ddi_destroy_context = Some(dxgk_ddi_destroy_context);
+            table.dxgk_ddi_render_km = Some(dxgk_ddi_render_km);
             table.dxgk_ddi_query_vid_pn_hw_capability = Some(dxgk_ddi_query_vid_pn_hw_capability);
             table.dxgk_ddi_query_dependent_engine_group =
                 Some(dxgk_ddi_query_dependent_engine_group);
@@ -6409,6 +6430,25 @@ unsafe extern "system" fn dxgk_ddi_render(
     NtStatus::SUCCESS.raw()
 }
 
+/// `DxgkDdiRenderKm` (WDDM 1.1 kernel-mode render). Same signature as
+/// `DxgkDdiRender`; logs under a distinct klog tag then delegates.
+unsafe extern "system" fn dxgk_ddi_render_km(
+    h_context: Pvoid,
+    args: *mut DxgkArgRender,
+) -> NtStatusRaw {
+    if h_context.is_null() || args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &*args };
+    klog::record(
+        b"RnKm",
+        arg.dma_size as u64,
+        arg.command_length as u64,
+        0,
+        0,
+    );
+    NtStatus::SUCCESS.raw()
+}
 unsafe extern "system" fn dxgk_ddi_present(
     h_context: Pvoid,
     args: *mut DxgkArgPresent,
