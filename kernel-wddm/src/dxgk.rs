@@ -1155,6 +1155,34 @@ const _: () = assert!(size_of::<DxgkPreStartInfo>() == 8);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, input) == 0);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, output) == 4);
 
+/// WDDM `DXGK_GPUCLOCKDATA_FLAGS` (slot 87, `DxgkDdiCalibrateGpuClock`).
+///
+/// Layout: union {struct {UINT ContextManagementProcessor:1, Reserved:31}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkGpuClockDataFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkGpuClockDataFlags>() == 4);
+
+/// WDDM `DXGK_GPUCLOCKDATA` / `DXGKARG_CALIBRATEGPUCLOCK` (slot 87, `DxgkDdiCalibrateGpuClock`).
+///
+/// Layout: GpuFrequency u64@0, GpuClockCounter u64@8, CpuClockCounter u64@16,
+///         Flags u32@24 (WDDM 2.4+). Total: 28B padded to 32B.
+#[repr(C)]
+pub struct DxgkGpuClockData {
+    pub gpu_frequency: u64,
+    pub gpu_clock_counter: u64,
+    pub cpu_clock_counter: u64,
+    pub flags: DxgkGpuClockDataFlags,
+}
+
+const _: () = assert!(size_of::<DxgkGpuClockData>() == 32);
+const _: () = assert!(offset_of!(DxgkGpuClockData, gpu_frequency) == 0);
+const _: () = assert!(offset_of!(DxgkGpuClockData, gpu_clock_counter) == 8);
+const _: () = assert!(offset_of!(DxgkGpuClockData, cpu_clock_counter) == 16);
+const _: () = assert!(offset_of!(DxgkGpuClockData, flags) == 24);
+
 /// WDDM `DXGK_SET_TIMING_FLAGS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
 ///
 /// Layout: union {struct {UINT Reserved}; UINT Value} = 4 bytes.
@@ -2336,7 +2364,7 @@ pub struct DriverInitializationData {
     pub _reserved_2b0: Pvoid,
     /// `+0x2b8` (slot 87): `DxgkDdiCalibrateGpuClock` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_calibrate_gpu_clock:
-        Option<unsafe extern "system" fn(Pvoid, u32, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, u32, *mut DxgkGpuClockData) -> NtStatusRaw>,
     /// `+0x2c0..+0x2c8`: `FormatHistoryBuffer`, `RenderGdi` (2 slots)
     pub _reserved_2c0_2d0: [Pvoid; 2],
     /// `+0x2d0` (slot 90): `DxgkDdiSubmitCommandVirtual` (non-paged)
@@ -7007,9 +7035,9 @@ unsafe extern "system" fn dxgk_ddi_calibrate_gpu_clock(
     adapter: Pvoid,
     _node_ordinal: u32,
     _engine_ordinal: u32,
-    clock_calibration: Pvoid,
+    clock_data: *mut DxgkGpuClockData,
 ) -> NtStatusRaw {
-    if adapter.is_null() || clock_calibration.is_null() {
+    if adapter.is_null() || clock_data.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     use nv_win_core::gpu::MmioAccess;
@@ -7018,11 +7046,19 @@ unsafe extern "system" fn dxgk_ddi_calibrate_gpu_clock(
     let hi = u64::from(ctx.bar0_map.read32(0x9410));
     let lo = u64::from(ctx.bar0_map.read32(0x9400));
     let gpu_ns = (hi << 32) | lo;
-    let out = unsafe { core::slice::from_raw_parts_mut(clock_calibration.cast::<u8>(), 24) };
-    // DXGKARG_CALIBRATEGPUCLOCK: +0x00 GpuClockCounter, +0x08 CpuClockCounter, +0x10 Flags
-    out[0..8].copy_from_slice(&gpu_ns.to_le_bytes());
-    out[8..16].copy_from_slice(&gpu_ns.to_le_bytes());
-    out[16..24].copy_from_slice(&0u64.to_le_bytes());
+    let out = unsafe { &mut *clock_data };
+    // DXGK_GPUCLOCKDATA: GpuFrequency@0, GpuClockCounter@8, CpuClockCounter@16, Flags@24
+    out.gpu_frequency = 1_500_000_000; // Estimate: 1.5 GHz
+    out.gpu_clock_counter = gpu_ns;
+    out.cpu_clock_counter = gpu_ns;
+    out.flags.value = 0;
+    klog::record(
+        b"CGC!",
+        out.gpu_frequency,
+        out.gpu_clock_counter,
+        out.cpu_clock_counter,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
