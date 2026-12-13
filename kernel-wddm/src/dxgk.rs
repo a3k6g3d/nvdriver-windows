@@ -2618,11 +2618,82 @@ unsafe extern "system" fn dxgk_ddi_is_supported_vid_pn(
     miniport_device_context: Pvoid,
     args: *mut DxgkArgIsSupportedVidPn,
 ) -> NtStatusRaw {
-    klog::record(b"IsSupVPn", 0, 0, 0, 0);
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    unsafe { (*args).is_vid_pn_supported = 1 };
+    let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
+    let arg = unsafe { &*args };
+    // Wave 17 Part G: answer honestly. Walk the desired VidPN's source mode
+    // set for source 0 and report supported only when the engine can drive at
+    // least one of its modes. Best-effort: a missing callback or a failing
+    // query keeps the previous answer (the OS default), never breaks setup.
+    let mut supported = arg.is_vid_pn_supported;
+    let hvid_pn = arg.h_desired_vid_pn;
+    if let (Some(query), false) = (
+        ctx.dxgk_interface.dxgk_cb_query_vid_pn_interface,
+        hvid_pn.is_null(),
+    ) {
+        let mut vid_pn_iface: *const DxgkVidPnInterface = core::ptr::null();
+        if unsafe { query(hvid_pn, VIDPN_INTERFACE_V2, &mut vid_pn_iface) } == 0
+            && !vid_pn_iface.is_null()
+        {
+            let vid_pn_iface = unsafe { &*vid_pn_iface };
+            if let Some(acquire) = vid_pn_iface.pfn_acquire_source_mode_set {
+                let mut hset: DxgkHVidPnSourceModeSet = core::ptr::null_mut();
+                let mut sms_iface: *const DxgkVidPnSourceModeSetInterface = core::ptr::null();
+                if unsafe { acquire(hvid_pn, 0, &mut hset, &mut sms_iface) } == 0
+                    && !hset.is_null()
+                    && !sms_iface.is_null()
+                {
+                    let sms_iface = unsafe { &*sms_iface };
+                    if let (Some(first), Some(next), Some(release)) = (
+                        sms_iface.pfn_acquire_first_mode_info,
+                        sms_iface.pfn_acquire_next_mode_info,
+                        sms_iface.pfn_release_mode_info,
+                    ) {
+                        let mut cur: *const DxgkVidPnSourceMode = core::ptr::null();
+                        if unsafe { first(hset, &mut cur) } == 0 && !cur.is_null() {
+                            let mut cursor = cur;
+                            let mut found = 0u64;
+                            loop {
+                                let m = unsafe { &*cursor };
+                                if m.r#type == RMT_GRAPHICS {
+                                    let cx = m.graphics.prim_surf_size.cx;
+                                    let cy = m.graphics.prim_surf_size.cy;
+                                    if cx != 0
+                                        && cy != 0
+                                        && DisplayEngine::is_mode_supported(DisplayMode {
+                                            width: cx,
+                                            height: cy,
+                                            refresh_hz: 60,
+                                            bits_per_pixel: 32,
+                                        })
+                                    {
+                                        found = 1;
+                                        break;
+                                    }
+                                }
+                                let mut nxt: *const DxgkVidPnSourceMode = core::ptr::null();
+                                if unsafe { next(hset, cursor, &mut nxt) } != 0
+                                    || nxt.is_null()
+                                    || found != 0
+                                {
+                                    break;
+                                }
+                                cursor = nxt;
+                            }
+                            supported = u8::from(found != 0);
+                            unsafe {
+                                release(hset, cur);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    unsafe { (*args).is_vid_pn_supported = supported };
+    klog::record(b"IsSupVPn", 0, u64::from(supported), 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
