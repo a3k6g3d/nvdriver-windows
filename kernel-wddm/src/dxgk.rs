@@ -1258,6 +1258,32 @@ const _: () = assert!(offset_of!(DxgkArgFlipOverlay, p_private_driver_data) == 2
 const _: () = assert!(offset_of!(DxgkArgFlipOverlay, private_driver_data_size) == 32);
 const _: () = assert!(offset_of!(DxgkArgFlipOverlay, _pad1) == 36);
 
+/// WDDM `DXGK_CHILD_CONTAINER_ID` (slot 79, `DxgkDdiGetChildContainerId`).
+///
+/// Layout: {GUID ContainerId (16B), struct {ULONG64 PortId (8B), USHORT ManufacturerName (2B), USHORT ProductCode (2B)} EldInfo (12B)} = 28B.
+#[repr(C)]
+pub struct DxgkChildContainerId {
+    pub container_id: [u8; 16],
+    pub eld_info: DxgkChildContainerIdEldInfo,
+}
+
+/// WDDM `DXGK_CHILD_CONTAINER_ID::EldInfo` (embedded struct).
+#[repr(C)]
+pub struct DxgkChildContainerIdEldInfo {
+    pub port_id: u64,
+    pub manufacturer_name: u16,
+    pub product_code: u16,
+}
+
+const _: () = assert!(size_of::<DxgkChildContainerIdEldInfo>() == 16);
+const _: () = assert!(offset_of!(DxgkChildContainerIdEldInfo, port_id) == 0);
+const _: () = assert!(offset_of!(DxgkChildContainerIdEldInfo, manufacturer_name) == 8);
+const _: () = assert!(offset_of!(DxgkChildContainerIdEldInfo, product_code) == 10);
+
+const _: () = assert!(size_of::<DxgkChildContainerId>() == 32);
+const _: () = assert!(offset_of!(DxgkChildContainerId, container_id) == 0);
+const _: () = assert!(offset_of!(DxgkChildContainerId, eld_info) == 16);
+
 /// WDDM `DXGK_GPUCLOCKDATA_FLAGS` (slot 87, `DxgkDdiCalibrateGpuClock`).
 ///
 /// Layout: union {struct {UINT ContextManagementProcessor:1, Reserved:31}; UINT Value} = 4 bytes.
@@ -2463,8 +2489,23 @@ pub struct DriverInitializationData {
     /// `+0x270` (slot 78): `DxgkDdiCancelCommand`
     pub dxgk_ddi_cancel_command:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCancelCommand) -> NtStatusRaw>,
-    /// `+0x278..+0x288`: `GetChildContainerId`, `PowerRuntimeControlRequest`, `SetVidPnMpo` (3 slots)
-    pub _reserved_278_290: [Pvoid; 3],
+    /// `+0x278` (slot 79): `DxgkDdiGetChildContainerId`
+    pub dxgk_ddi_get_child_container_id:
+        Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkChildContainerId) -> NtStatusRaw>,
+    /// `+0x280` (slot 80): `DxgkDdiPowerRuntimeControlRequest`
+    pub dxgk_ddi_power_runtime_control_request: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const u8,
+            Pvoid,
+            usize,
+            Pvoid,
+            usize,
+            *mut usize,
+        ) -> NtStatusRaw,
+    >,
+    /// `+0x288` (slot 81): `DxgkDdiSetVidPnMpo` (untyped — no struct found in WDK headers)
+    pub dxgk_ddi_set_vid_pn_mpo: Pvoid,
     /// `+0x290` (slot 82): `DxgkDdiNotifySurpriseRemoval`
     pub dxgk_ddi_notify_surprise_removal:
         Option<unsafe extern "system" fn(Pvoid, u32) -> NtStatusRaw>,
@@ -2681,6 +2722,14 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_system_display_enable) == 0x260);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_system_display_write) == 0x268);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_cancel_command) == 0x270);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_child_container_id) == 0x278);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_power_runtime_control_request
+        ) == 0x280
+    );
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_vid_pn_mpo) == 0x288);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_notify_surprise_removal) == 0x290);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_node_metadata) == 0x298);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt2) == 0x2a8);
@@ -2834,6 +2883,9 @@ impl DriverInitializationData {
             table.dxgk_ddi_flip_overlay = Some(dxgk_ddi_flip_overlay);
             table.dxgk_ddi_destroy_overlay = Some(dxgk_ddi_destroy_overlay);
             table.dxgk_ddi_cancel_command = Some(dxgk_ddi_cancel_command);
+            table.dxgk_ddi_get_child_container_id = Some(dxgk_ddi_get_child_container_id);
+            table.dxgk_ddi_power_runtime_control_request =
+                Some(dxgk_ddi_power_runtime_control_request);
             table.dxgk_ddi_notify_surprise_removal = Some(dxgk_ddi_notify_surprise_removal);
             table.dxgk_ddi_get_node_metadata = Some(dxgk_ddi_get_node_metadata);
             table.dxgk_ddi_control_interrupt2 = Some(dxgk_ddi_control_interrupt2);
@@ -6896,6 +6948,26 @@ unsafe extern "system" fn dxgk_ddi_system_display_write(
 unsafe extern "system" fn dxgk_ddi_cancel_command(
     _adapter: Pvoid,
     _args: *const DxgkArgCancelCommand,
+) -> NtStatusRaw {
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_get_child_container_id(
+    _adapter: Pvoid,
+    _child_uid: u32,
+    _container_id: *mut DxgkChildContainerId,
+) -> NtStatusRaw {
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_power_runtime_control_request(
+    _adapter: Pvoid,
+    _power_control_code: *const u8,
+    _in_buffer: Pvoid,
+    _in_buffer_size: usize,
+    _out_buffer: Pvoid,
+    _out_buffer_size: usize,
+    _bytes_returned: *mut usize,
 ) -> NtStatusRaw {
     NtStatus::SUCCESS.raw()
 }
