@@ -1246,6 +1246,17 @@ const _: () = assert!(size_of::<DxgkPreStartInfo>() == 8);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, input) == 0);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, output) == 4);
 
+/// WDDM `DXGKARG_STOPCAPTURE` (slot 47, `DxgkDdiStopCapture`).
+///
+/// Layout: {hAllocation HANDLE@0} = 8 bytes.
+#[repr(C)]
+pub struct DxgkArgStopCapture {
+    pub h_allocation: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgStopCapture>() == 8);
+const _: () = assert!(offset_of!(DxgkArgStopCapture, h_allocation) == 0);
+
 /// WDDM `DXGK_DISPLAY_INFORMATION` (slot 75, `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`).
 ///
 /// Layout: Width u32@0, Height u32@4, Pitch u32@8, ColorFormat u32@12,
@@ -2510,7 +2521,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_get_scan_line:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgGetScanLine) -> NtStatusRaw>,
     /// `+0x178` (slot 47): `DxgkDdiStopCapture`
-    pub _reserved_178: Pvoid,
+    pub dxgk_ddi_stop_capture:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgStopCapture) -> NtStatusRaw>,
     /// `+0x180` (slot 48): `DxgkDdiControlInterrupt`
     pub dxgk_ddi_control_interrupt:
         Option<unsafe extern "system" fn(Pvoid, u32, u8) -> NtStatusRaw>,
@@ -2792,6 +2804,7 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_recommend_monitor_modes) == 0x160);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_recommend_vid_pn_topology) == 0x168);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_scan_line) == 0x170);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_stop_capture) == 0x178);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt) == 0x180);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_device) == 0x190);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_open_allocation) == 0x198);
@@ -2964,6 +2977,7 @@ impl DriverInitializationData {
             table.dxgk_ddi_recommend_monitor_modes = Some(dxgk_ddi_recommend_monitor_modes);
             table.dxgk_ddi_recommend_vid_pn_topology = Some(dxgk_ddi_recommend_vid_pn_topology);
             table.dxgk_ddi_get_scan_line = Some(dxgk_ddi_get_scan_line);
+            table.dxgk_ddi_stop_capture = Some(dxgk_ddi_stop_capture);
             table.dxgk_ddi_control_interrupt = Some(dxgk_ddi_control_interrupt);
             table.dxgk_ddi_destroy_device = Some(dxgk_ddi_destroy_device);
             table.dxgk_ddi_open_allocation = Some(dxgk_ddi_open_allocation);
@@ -7418,4 +7432,16 @@ unsafe extern "system" fn dxgk_ddi_set_stable_power_state(
         unsafe { (*args).enabled }
     };
     klog::record(b"SPS!", enabled as u64, 0, 0, 0);
+}
+
+unsafe extern "system" fn dxgk_ddi_stop_capture(
+    _adapter: Pvoid,
+    args: *const DxgkArgStopCapture,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(b"STPC", a.h_allocation as u64, 0, 0, 0);
+    NtStatus::SUCCESS.raw()
 }
