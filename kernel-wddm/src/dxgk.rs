@@ -929,6 +929,17 @@ const MP_NOTPREFERRED: u32 = 2;
 pub type DxgkHVIDPN = *mut core::ffi::c_void;
 /// WDDM `D3DKMDT_HVIDPNSOURCEMODESET` (a `DECLARE_HANDLE`: pointer-sized).
 pub type DxgkHVidPnSourceModeSet = *mut core::ffi::c_void;
+/// WDDM `D3DKMDT_HVIDPNTOPOLOGY` (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHVIDPNTopology = *mut core::ffi::c_void;
+
+/// WDDM `DXGKARG_RECOMMENDVIDPNTOPOLOGY` (`+0x00`: `hVidPnTopology`).
+#[repr(C)]
+pub struct DxgkArgRecommendVidPnTopology {
+    pub h_vid_pn_topology: DxgkHVIDPNTopology,
+}
+
+const _: () = assert!(size_of::<DxgkArgRecommendVidPnTopology>() == 8);
+const _: () = assert!(offset_of!(DxgkArgRecommendVidPnTopology, h_vid_pn_topology) == 0);
 
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
@@ -1685,11 +1696,13 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_update_active_vid_pn_present_path:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkVidPnPresentPathHeader) -> NtStatusRaw>,
     /// `+0x160` (slot 44): `DxgkDdiRecommendMonitorModes` (WDK `dispmprt.h`)
-    pub dxgk_ddi_recommend_monitor_modes:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_recommend_monitor_modes: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgRecommendMonitorModes) -> NtStatusRaw,
+    >,
     /// `+0x168` (slot 45): `DxgkDdiRecommendVidPnTopology` (WDK `dispmprt.h`)
-    pub dxgk_ddi_recommend_vid_pn_topology:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_recommend_vid_pn_topology: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgRecommendVidPnTopology) -> NtStatusRaw,
+    >,
     /// `+0x170` (slot 46): `DxgkDdiGetScanLine`
     pub dxgk_ddi_get_scan_line:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgGetScanLine) -> NtStatusRaw>,
@@ -3409,13 +3422,13 @@ unsafe extern "system" fn dxgk_ddi_is_supported_vid_pn(
 
 unsafe extern "system" fn dxgk_ddi_recommend_monitor_modes(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgRecommendMonitorModes,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
-    let arg = unsafe { &*(args.cast::<DxgkArgRecommendMonitorModes>()) };
+    let arg = unsafe { &*args };
     // Decode the stored EDID block-0 detailed timings so the OS can enumerate
     // real monitor modes instead of an empty list (Wave 17 scanout groundwork).
     let mut modes = [DisplayMode::ZERO; 4];
@@ -8427,8 +8440,13 @@ unsafe extern "system" fn dxgk_ddi_query_current_fence(adapter: Pvoid, args: Pvo
 
 unsafe extern "system" fn dxgk_ddi_recommend_vid_pn_topology(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgRecommendVidPnTopology,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &*args };
+    klog::record(b"RecVidPnTopo", arg.h_vid_pn_topology as u64, 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
