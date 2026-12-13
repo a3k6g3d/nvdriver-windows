@@ -991,6 +991,88 @@ const _: () = assert!(core::mem::offset_of!(DxgkArgValidateUpdateAllocationPrope
 const _: () = assert!(
     core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, property_mask_value) == 20
 );
+
+// ── Slot 108: DxgkDdiControlModeBehavior ──
+
+/// WDDM `DXGK_MODE_BEHAVIOR_FLAGS` (4 bytes): mode behavior flags union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkModeBehaviorFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkModeBehaviorFlags>() == 4);
+
+/// WDDM `DXGKARG_CONTROLMODEBEHAVIOR` (12 bytes): control mode behavior arguments.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgControlModeBehavior {
+    pub request: DxgkModeBehaviorFlags,
+    pub satisfied: DxgkModeBehaviorFlags,
+    pub not_satisfied: DxgkModeBehaviorFlags,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgControlModeBehavior>() == 12);
+const _: () = assert!(core::mem::offset_of!(DxgkArgControlModeBehavior, request) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgControlModeBehavior, satisfied) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkArgControlModeBehavior, not_satisfied) == 8);
+
+// ── Slot 109: DxgkDdiUpdateMonitorLinkInfo ──
+
+/// WDDM `DXGK_MONITORLINKINFO_USAGEHINTS` (4 bytes): usage hints union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorLinkInfoUsageHints {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMonitorLinkInfoUsageHints>() == 4);
+
+/// WDDM `DXGK_MONITORLINKINFO_CAPABILITIES` (4 bytes): capabilities union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorLinkInfoCapabilities {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMonitorLinkInfoCapabilities>() == 4);
+
+/// WDK `D3DKMDT_WIRE_FORMAT_AND_PREFERENCE` (4 bytes): wire format and preference union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkWireFormatAndPreference {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkWireFormatAndPreference>() == 4);
+
+/// WDDM `DXGK_MONITORLINKINFO` (12 bytes): monitor link info.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorLinkInfo {
+    pub usage_hints: DxgkMonitorLinkInfoUsageHints,
+    pub capabilities: DxgkMonitorLinkInfoCapabilities,
+    pub dithering_support: DxgkWireFormatAndPreference,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMonitorLinkInfo>() == 12);
+const _: () = assert!(core::mem::offset_of!(DxgkMonitorLinkInfo, usage_hints) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMonitorLinkInfo, capabilities) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMonitorLinkInfo, dithering_support) == 8);
+
+/// WDDM `DXGKARG_UPDATEMONITORLINKINFO` (16 bytes): update monitor link info arguments.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgUpdateMonitorLinkInfo {
+    pub video_present_target_id: u32,
+    pub monitor_link_info: DxgkMonitorLinkInfo,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgUpdateMonitorLinkInfo>() == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgUpdateMonitorLinkInfo, video_present_target_id) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgUpdateMonitorLinkInfo, monitor_link_info) == 4);
+
 // ── Slot 88: DxgkDdiFormatHistoryBuffer ──
 
 /// WDDM `DXGKARG_HISTORYBUFFERPRECISION` (4 bytes): precision for history buffer formatting.
@@ -3114,8 +3196,9 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_reserved1: Pvoid,
     /// `+0x320` (slot 100): Reserved2
     pub dxgk_ddi_reserved2: Pvoid,
-    /// `+0x328` (slot 101): `DxgkDdiPowerRuntimeSetDeviceHandle` (untyped — no struct found)
-    pub dxgk_ddi_power_runtime_set_device_handle: Pvoid,
+    /// `+0x328` (slot 101): `DxgkDdiPowerRuntimeSetDeviceHandle`
+    pub dxgk_ddi_power_runtime_set_device_handle:
+        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x330` (slot 102): `DxgkDdiSetStablePowerState` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_set_stable_power_state:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetStablePowerState)>,
@@ -3145,10 +3228,12 @@ pub struct DriverInitializationData {
             *const DxgkArgValidateUpdateAllocationProperty,
         ) -> NtStatusRaw,
     >,
-    /// `+0x360` (slot 108): `DxgkDdiControlModeBehavior` (untyped — no struct found)
-    pub dxgk_ddi_control_mode_behavior: Pvoid,
-    /// `+0x368` (slot 109): `DxgkDdiUpdateMonitorLinkInfo` (untyped — no struct found)
-    pub dxgk_ddi_update_monitor_link_info: Pvoid,
+    /// `+0x360` (slot 108): `DxgkDdiControlModeBehavior`
+    pub dxgk_ddi_control_mode_behavior:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgControlModeBehavior) -> NtStatusRaw>,
+    /// `+0x368` (slot 109): `DxgkDdiUpdateMonitorLinkInfo`
+    pub dxgk_ddi_update_monitor_link_info:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgUpdateMonitorLinkInfo) -> NtStatusRaw>,
     /// `+0x370` (slot 110): `DxgkDdiCreateHwContext`
     pub dxgk_ddi_create_hw_context:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateHwContext) -> NtStatusRaw>,
@@ -3578,6 +3663,8 @@ impl DriverInitializationData {
                 Some(dxgk_ddi_check_multi_plane_overlay_support2);
             table.dxgk_ddi_create_process = Some(dxgk_ddi_create_process);
             table.dxgk_ddi_destroy_process = Some(dxgk_ddi_destroy_process);
+            table.dxgk_ddi_power_runtime_set_device_handle =
+                Some(dxgk_ddi_power_runtime_set_device_handle);
             table.dxgk_ddi_set_stable_power_state = Some(dxgk_ddi_set_stable_power_state);
             table.dxgk_ddi_set_video_protected_region = Some(dxgk_ddi_set_video_protected_region);
             table.dxgk_ddi_check_multi_plane_overlay_support3 =
@@ -3589,6 +3676,8 @@ impl DriverInitializationData {
             table.dxgk_ddi_post_mpo_present = Some(dxgk_ddi_post_mpo_present);
             table.dxgk_ddi_validate_update_alloc_property =
                 Some(dxgk_ddi_validate_update_alloc_property);
+            table.dxgk_ddi_control_mode_behavior = Some(dxgk_ddi_control_mode_behavior);
+            table.dxgk_ddi_update_monitor_link_info = Some(dxgk_ddi_update_monitor_link_info);
             table.dxgk_ddi_create_hw_context = Some(dxgk_ddi_create_hw_context);
             table.dxgk_ddi_destroy_hw_context = Some(dxgk_ddi_destroy_hw_context);
             table.dxgk_ddi_create_hw_queue = Some(dxgk_ddi_create_hw_queue);
@@ -8298,6 +8387,50 @@ unsafe extern "system" fn dxgk_ddi_validate_update_alloc_property(
         a.supported_segment_set as u64,
         a.preferred_segment as u64,
         a.flags as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_power_runtime_set_device_handle(
+    _adapter: Pvoid,
+    _po_device_handle: Pvoid,
+) -> NtStatusRaw {
+    klog::record(b"PRDH", 0, 0, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_control_mode_behavior(
+    _adapter: Pvoid,
+    args: *mut DxgkArgControlModeBehavior,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"CMBH",
+        a.request.value as u64,
+        a.satisfied.value as u64,
+        a.not_satisfied.value as u64,
+        0,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_update_monitor_link_info(
+    _adapter: Pvoid,
+    args: *mut DxgkArgUpdateMonitorLinkInfo,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"UMLI",
+        a.video_present_target_id as u64,
+        a.monitor_link_info.usage_hints.value as u64,
+        a.monitor_link_info.capabilities.value as u64,
+        a.monitor_link_info.dithering_support.value as u64,
     );
     NtStatus::SUCCESS.raw()
 }
