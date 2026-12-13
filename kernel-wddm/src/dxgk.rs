@@ -770,6 +770,81 @@ const _: () =
 const _: () =
     assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport2, return_info) == 20);
 
+// ── Original MPO structs (slot 86: DxgkDdiCheckMultiPlaneOverlaySupport) ──
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES` (84 bytes): original MPO plane attributes.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayAttributes {
+    pub flags: u32,
+    pub src_rect: DxgkRect,
+    pub dst_rect: DxgkRect,
+    pub clip_rect: DxgkRect,
+    pub rotation: u32,
+    pub blend: u32,
+    pub video_frame_format: u32,
+    pub ycbcr_flags: u32,
+    pub stereo_format: u32,
+    pub stereo_left_view_frame0: u32,
+    pub stereo_base_view_frame0: u32,
+    pub stereo_flip_mode: u32,
+    pub stretch_quality: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayAttributes>() == 88);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, flags) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, src_rect) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, dst_rect) == 20);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, clip_rect) == 36);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, rotation) == 52);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, blend) == 56);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, video_frame_format) == 60);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, ycbcr_flags) == 64);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_format) == 68);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_left_view_frame0) == 72);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_base_view_frame0) == 76);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_flip_mode) == 80);
+
+/// WDDM `DXGK_CHECK_MULTIPLANE_OVERLAY_SUPPORT_PLANE` (96 bytes): plane for slot 86.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkCheckMultiPlaneOverlaySupportPlane {
+    pub h_allocation: *mut core::ffi::c_void,
+    pub vid_pn_source_id: u32,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkCheckMultiPlaneOverlaySupportPlane>() == 104);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkCheckMultiPlaneOverlaySupportPlane, h_allocation) == 0);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkCheckMultiPlaneOverlaySupportPlane, vid_pn_source_id) == 8);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkCheckMultiPlaneOverlaySupportPlane, plane_attributes) == 12);
+
+/// WDDM `DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT` (24 bytes): arg for slot 86.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgCheckMultiPlaneOverlaySupport {
+    pub plane_count: u32,
+    pub _pad: u32,
+    pub p_planes: *mut DxgkCheckMultiPlaneOverlaySupportPlane,
+    pub supported: i32,
+    pub return_info: DxgkCheckMultiPlaneOverlaySupportReturnInfo,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgCheckMultiPlaneOverlaySupport>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, plane_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, p_planes) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, supported) == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, return_info) == 20);
+
 /// WDDM `D3DKMDT_HMONITORSOURCEMODESET` — an opaque handle for the OS-owned
 /// monitor source mode set (a `DECLARE_HANDLE`: pointer-sized).
 pub type DxgkHMonitorSourceModeSet = *mut core::ffi::c_void;
@@ -2675,7 +2750,12 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_control_interrupt2:
         Option<unsafe extern "system" fn(Pvoid, DxgkArgControlInterrupt2) -> NtStatusRaw>,
     /// `+0x2b0` (slot 86): `DxgkDdiCheckMultiPlaneOverlaySupport`
-    pub _reserved_2b0: Pvoid,
+    pub dxgk_ddi_check_multi_plane_overlay_support: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgCheckMultiPlaneOverlaySupport,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x2b8` (slot 87): `DxgkDdiCalibrateGpuClock` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_calibrate_gpu_clock:
         Option<unsafe extern "system" fn(Pvoid, u32, u32, *mut DxgkGpuClockData) -> NtStatusRaw>,
@@ -2910,6 +2990,12 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_notify_surprise_removal) == 0x290);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_node_metadata) == 0x298);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt2) == 0x2a8);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_check_multi_plane_overlay_support
+        ) == 0x2b0
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_calibrate_gpu_clock) == 0x2b8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_submit_command_virtual) == 0x2d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_root_page_table) == 0x2d8);
@@ -3086,6 +3172,8 @@ impl DriverInitializationData {
             table.dxgk_ddi_notify_surprise_removal = Some(dxgk_ddi_notify_surprise_removal);
             table.dxgk_ddi_get_node_metadata = Some(dxgk_ddi_get_node_metadata);
             table.dxgk_ddi_control_interrupt2 = Some(dxgk_ddi_control_interrupt2);
+            table.dxgk_ddi_check_multi_plane_overlay_support =
+                Some(dxgk_ddi_check_multi_plane_overlay_support);
             table.dxgk_ddi_calibrate_gpu_clock = Some(dxgk_ddi_calibrate_gpu_clock);
             table.dxgk_ddi_submit_command_virtual = Some(dxgk_ddi_submit_command_virtual);
             table.dxgk_ddi_set_root_page_table = Some(dxgk_ddi_set_root_page_table);
@@ -7503,6 +7591,28 @@ unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support2(
     );
     // Report supported=0 (no MPO2 planes), return_info=0 (no failing plane).
     let out = unsafe { &mut *(args as *mut DxgkArgCheckMultiPlaneOverlaySupport2) };
+    out.supported = 0;
+    out.return_info.raw = 0;
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support(
+    _adapter: Pvoid,
+    args: *const DxgkArgCheckMultiPlaneOverlaySupport,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"MPO1",
+        a.plane_count as u64,
+        a.supported as u64,
+        a.return_info.raw as u64,
+        0,
+    );
+    // Report supported=0 (no MPO planes), return_info=0 (no failing plane).
+    let out = unsafe { &mut *(args as *mut DxgkArgCheckMultiPlaneOverlaySupport) };
     out.supported = 0;
     out.return_info.raw = 0;
     NtStatus::SUCCESS.raw()
