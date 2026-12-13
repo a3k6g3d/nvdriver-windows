@@ -488,6 +488,32 @@ pub struct DxgkArgIsSupportedVidPn {
     pub _pad: [u8; 7],
 }
 
+/// WDDM `DXGKARG_RECOMMENDFUNCTIONALVIDPN` (48 bytes): two reserved fields,
+/// the output `hRecommendedFunctionalVidPn` handle, a `RequestReason` enum,
+/// and private driver data. Layout verified against the WDK docs
+/// (learn.microsoft.com, _DXGKARG_RECOMMENDFUNCTIONALVIDPN).
+#[repr(C)]
+pub struct DxgkArgRecommendFunctionalVidPn {
+    pub number_of_vid_pn_targets: u32,
+    pub _pad0: u32,
+    pub p_vid_pn_target_prioritization_vector: Pvoid,
+    pub h_recommended_functional_vid_pn: Pvoid,
+    pub request_reason: u32,
+    pub _pad1: u32,
+    pub p_private_driver_data: Pvoid,
+    pub private_driver_data_size: u32,
+    pub _pad2: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgRecommendFunctionalVidPn>() == 48);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgRecommendFunctionalVidPn,
+        h_recommended_functional_vid_pn
+    ) == 16
+);
+const _: () = assert!(offset_of!(DxgkArgRecommendFunctionalVidPn, request_reason) == 24);
+
 /// WDDM `DXGKARG_SETVIDPNSOURCEADDRESS` (`+0x00`: `VidPnSourceId`, `+0x04`: `PrimarySegment`, `+0x08`: `PrimaryAddress`).
 #[repr(C)]
 pub struct DxgkArgSetVidPnSourceAddress {
@@ -1357,8 +1383,9 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_is_supported_vid_pn:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgIsSupportedVidPn) -> NtStatusRaw>,
     /// `+0x130` (slot 38): `DxgkDdiRecommendFunctionalVidPn` (WDK `dispmprt.h`)
-    pub dxgk_ddi_recommend_functional_vid_pn:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_recommend_functional_vid_pn: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgRecommendFunctionalVidPn) -> NtStatusRaw,
+    >,
     /// `+0x138` (slot 39): `DxgkDdiEnumVidPnCofuncModality`
     pub dxgk_ddi_enum_vid_pn_cofunc_modality:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -2605,12 +2632,19 @@ unsafe extern "system" fn dxgk_ddi_query_device_descriptor(
 
 unsafe extern "system" fn dxgk_ddi_recommend_functional_vid_pn(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgRecommendFunctionalVidPn,
 ) -> NtStatusRaw {
-    klog::record(b"RecVidPn", 0, 0, 0, 0);
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &*args };
+    // Wave 17 Part H: log why the OS wants a functional VidPN. The caller
+    // hands us an empty VidPN handle (h_recommended_functional_vid_pn) that a
+    // full implementation would populate with a source-target path and pinned
+    // modes. Until the topology interface is typed, the best-effort answer is
+    // SUCCESS and the OS falls back to its own functional VidPN construction,
+    // never breaking setup.
+    klog::record(b"RecVidPn", u64::from(arg.request_reason), 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
