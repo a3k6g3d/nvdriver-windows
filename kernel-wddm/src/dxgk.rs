@@ -1028,6 +1028,19 @@ const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, friendly_name) == 4);
 const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, flags) == 68);
 const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, gpu_mmu_supported) == 72);
 const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, io_mmu_supported) == 73);
+
+/// WDDM `DXGKARG_SETSTABLEPOWERSTATE` (slot 102, `DxgkDdiSetStablePowerState`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3506-3509.
+/// Total size: 4 bytes (BOOL = i32).
+#[repr(C)]
+pub struct DxgkArgSetStablePowerState {
+    pub enabled: i32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetStablePowerState>() == 4);
+const _: () = assert!(offset_of!(DxgkArgSetStablePowerState, enabled) == 0);
+
 /// WDDM `DXGKARG_COLLECTDBGINFO_EXT` (slot 35 extension, `DxgkDdiCollectDbgInfo`).
 ///
 /// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3571-3581.
@@ -1979,7 +1992,8 @@ pub struct DriverInitializationData {
     /// `+0x310..+0x328`: `SetVidPnMpo2`, `Reserved1`, `Reserved2`, `PowerRuntimeSetDeviceHandle` (4 slots)
     pub _reserved_310_330: [Pvoid; 4],
     /// `+0x330` (slot 102): `DxgkDdiSetStablePowerState` (mandatory in WDDM 2.0+)
-    pub dxgk_ddi_set_stable_power_state: Option<unsafe extern "system" fn(Pvoid, Pvoid)>,
+    pub dxgk_ddi_set_stable_power_state:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetStablePowerState)>,
     /// `+0x338..+0x340`: `SetVideoProtectedRegion`, `CheckMultiPlaneOverlaySupport3` (2 slots)
     pub _reserved_338_348: [Pvoid; 2],
     /// `+0x348` (slot 105): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3` (non-paged)
@@ -6509,4 +6523,14 @@ unsafe extern "system" fn dxgk_ddi_calibrate_gpu_clock(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_stable_power_state(_adapter: Pvoid, _args: Pvoid) {}
+unsafe extern "system" fn dxgk_ddi_set_stable_power_state(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetStablePowerState,
+) {
+    let enabled = if args.is_null() {
+        0
+    } else {
+        unsafe { (*args).enabled }
+    };
+    klog::record(b"SPS!", enabled as u64, 0, 0, 0);
+}
