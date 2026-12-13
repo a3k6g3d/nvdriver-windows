@@ -937,7 +937,153 @@ const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport
 const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, supported) == 16);
 const _: () =
     assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, return_info) == 20);
+// ── Slot 81: DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay ──
 
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE` (120 bytes): plane for slot 81.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayPlane {
+    pub layer_index: u32,
+    pub enabled: i32,
+    pub allocation_segment: u32,
+    pub _pad: u32,
+    pub allocation_address: i64,
+    pub h_allocation: *mut core::ffi::c_void,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayPlane>() == 120);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, layer_index) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, enabled) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, allocation_segment) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, allocation_address) == 16);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, h_allocation) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, plane_attributes) == 32);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE2` (128 bytes): plane for slot 98.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayPlane2 {
+    pub layer_index: u32,
+    pub enabled: i32,
+    pub allocation_segment: u32,
+    pub _pad: u32,
+    pub allocation_address: i64,
+    pub h_allocation: *mut core::ffi::c_void,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes2,
+    pub _pad2: [u8; 4],
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayPlane2>() == 128);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, layer_index) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, enabled) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, allocation_segment) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, allocation_address) == 16);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, h_allocation) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, plane_attributes) == 32);
+
+/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY` (560 bytes): arg for slot 81.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DxgkArgSetVidPnSourceAddressMpo {
+    pub context_count: u32,
+    pub _pad: u32,
+    pub context: [*mut core::ffi::c_void; 65],
+    pub flags: u32,
+    pub vid_pn_source_id: u32,
+    pub plane_count: u32,
+    pub _pad2: u32,
+    pub p_planes: *mut DxgkMultiPlaneOverlayPlane,
+    pub duration: u32,
+    pub _pad3: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVidPnSourceAddressMpo>() == 560);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, context_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, context) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, flags) == 528);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, vid_pn_source_id) == 532);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, plane_count) == 536);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, p_planes) == 544);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, duration) == 552);
+
+/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY2` (560 bytes): arg for slot 98.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DxgkArgSetVidPnSourceAddressMpo2 {
+    pub context_count: u32,
+    pub _pad: u32,
+    pub context: [*mut core::ffi::c_void; 65],
+    pub flags: u32,
+    pub vid_pn_source_id: u32,
+    pub plane_count: u32,
+    pub _pad2: u32,
+    pub p_planes: *mut DxgkMultiPlaneOverlayPlane2,
+    pub duration: u32,
+    pub _pad3: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVidPnSourceAddressMpo2>() == 560);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, context_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, context) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, flags) == 528);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, vid_pn_source_id) == 532);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, plane_count) == 536);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, p_planes) == 544);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, duration) == 552);
+
+// ── Slot 106: DxgkDdiPostMultiPlaneOverlayPresent ──
+
+/// WDDM `DXGKARG_POSTMULTIPLANEOVERLAYPRESENT` (24 bytes): arg for slot 106.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgPostMultiPlaneOverlayPresent {
+    pub vid_pn_target_id: u32,
+    pub physical_adapter_mask: u32,
+    pub layer_index: u32,
+    pub _pad: u32,
+    pub present_id: u64,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgPostMultiPlaneOverlayPresent>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, vid_pn_target_id) == 0);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, physical_adapter_mask) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, layer_index) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, present_id) == 16);
+
+// ── Slot 107: DxgkDdiValidateUpdateAllocationProperty ──
+
+/// WDDM `DXGKARG_VALIDATEUPDATEALLOCPROPERTY` (24 bytes): arg for slot 107.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgValidateUpdateAllocationProperty {
+    pub h_allocation: *mut core::ffi::c_void,
+    pub supported_segment_set: u32,
+    pub preferred_segment: u32,
+    pub flags: u32,
+    pub property_mask_value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgValidateUpdateAllocationProperty>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, h_allocation) == 0);
+const _: () = assert!(
+    core::mem::offset_of!(
+        DxgkArgValidateUpdateAllocationProperty,
+        supported_segment_set
+    ) == 8
+);
+const _: () = assert!(
+    core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, preferred_segment) == 12
+);
+const _: () = assert!(core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, flags) == 16);
+const _: () = assert!(
+    core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, property_mask_value) == 20
+);
 // ── Slot 88: DxgkDdiFormatHistoryBuffer ──
 
 /// WDDM `DXGKARG_HISTORYBUFFERPRECISION` (4 bytes): precision for history buffer formatting.
@@ -3044,8 +3190,10 @@ pub struct DriverInitializationData {
             *mut usize,
         ) -> NtStatusRaw,
     >,
-    /// `+0x288` (slot 81): `DxgkDdiSetVidPnMpo` (untyped — no struct found in WDK headers)
-    pub dxgk_ddi_set_vid_pn_mpo: Pvoid,
+    /// `+0x288` (slot 81): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay`
+    pub dxgk_ddi_set_vid_pn_mpo: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddressMpo) -> NtStatusRaw,
+    >,
     /// `+0x290` (slot 82): `DxgkDdiNotifySurpriseRemoval`
     pub dxgk_ddi_notify_surprise_removal:
         Option<unsafe extern "system" fn(Pvoid, u32) -> NtStatusRaw>,
@@ -3101,8 +3249,16 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateProcess) -> NtStatusRaw>,
     /// `+0x308` (slot 97): `DxgkDdiDestroyProcess`
     pub dxgk_ddi_destroy_process: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x310..+0x328`: `SetVidPnMpo2`, `Reserved1`, `Reserved2`, `PowerRuntimeSetDeviceHandle` (4 slots)
-    pub _reserved_310_330: [Pvoid; 4],
+    /// `+0x310` (slot 98): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay2`
+    pub dxgk_ddi_set_vid_pn_mpo2: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddressMpo2) -> NtStatusRaw,
+    >,
+    /// `+0x318` (slot 99): Reserved1
+    pub dxgk_ddi_reserved1: Pvoid,
+    /// `+0x320` (slot 100): Reserved2
+    pub dxgk_ddi_reserved2: Pvoid,
+    /// `+0x328` (slot 101): `DxgkDdiPowerRuntimeSetDeviceHandle` (untyped — no struct found)
+    pub dxgk_ddi_power_runtime_set_device_handle: Pvoid,
     /// `+0x330` (slot 102): `DxgkDdiSetStablePowerState` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_set_stable_power_state:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetStablePowerState)>,
@@ -3121,12 +3277,21 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_set_vid_pn_source_address_mpo3: Option<
         unsafe extern "system" fn(Pvoid, *mut DxgkArgSetVidPnSourceAddressMpo3) -> NtStatusRaw,
     >,
-    /// `+0x350..+0x368`: WDDM 2.1 slots (4 slots)
-    pub dxgk_ddi_post_multi_plane_overlay_present:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    pub _reserved_358: Pvoid,
-    // ControlModeBehavior and UpdateMonitorLinkInfo are separate display DDIs.
-    pub _reserved_360_370: [Pvoid; 2],
+    /// `+0x350` (slot 106): `DxgkDdiPostMultiPlaneOverlayPresent`
+    pub dxgk_ddi_post_mpo_present: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgPostMultiPlaneOverlayPresent) -> NtStatusRaw,
+    >,
+    /// `+0x358` (slot 107): `DxgkDdiValidateUpdateAllocationProperty`
+    pub dxgk_ddi_validate_update_alloc_property: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgValidateUpdateAllocationProperty,
+        ) -> NtStatusRaw,
+    >,
+    /// `+0x360` (slot 108): `DxgkDdiControlModeBehavior` (untyped — no struct found)
+    pub dxgk_ddi_control_mode_behavior: Pvoid,
+    /// `+0x368` (slot 109): `DxgkDdiUpdateMonitorLinkInfo` (untyped — no struct found)
+    pub dxgk_ddi_update_monitor_link_info: Pvoid,
     /// `+0x370` (slot 110): `DxgkDdiCreateHwContext`
     pub dxgk_ddi_create_hw_context:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateHwContext) -> NtStatusRaw>,
@@ -3358,7 +3523,15 @@ const _: () = {
     );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_process) == 0x300);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_process) == 0x308);
-    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_stable_power_state) == 0x330);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_vid_pn_mpo2) == 0x310);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_reserved1) == 0x318);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_reserved2) == 0x320);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_power_runtime_set_device_handle
+        ) == 0x328
+    );
     assert!(
         offset_of!(
             DriverInitializationData,
@@ -3377,12 +3550,15 @@ const _: () = {
             dxgk_ddi_set_vid_pn_source_address_mpo3
         ) == 0x348
     );
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_post_mpo_present) == 0x350);
     assert!(
         offset_of!(
             DriverInitializationData,
-            dxgk_ddi_post_multi_plane_overlay_present
-        ) == 0x350
+            dxgk_ddi_validate_update_alloc_property
+        ) == 0x358
     );
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_mode_behavior) == 0x360);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_update_monitor_link_info) == 0x368);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_hw_context) == 0x370);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_hw_context) == 0x378);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_hw_queue) == 0x380);
@@ -3629,6 +3805,11 @@ impl DriverInitializationData {
                 Some(dxgk_ddi_check_multi_plane_overlay_support3);
             table.dxgk_ddi_set_vid_pn_source_address_mpo3 =
                 Some(dxgk_ddi_set_vid_pn_source_address_mpo3);
+            table.dxgk_ddi_set_vid_pn_mpo = Some(dxgk_ddi_set_vid_pn_mpo);
+            table.dxgk_ddi_set_vid_pn_mpo2 = Some(dxgk_ddi_set_vid_pn_mpo2);
+            table.dxgk_ddi_post_mpo_present = Some(dxgk_ddi_post_mpo_present);
+            table.dxgk_ddi_validate_update_alloc_property =
+                Some(dxgk_ddi_validate_update_alloc_property);
             table.dxgk_ddi_create_hw_context = Some(dxgk_ddi_create_hw_context);
             table.dxgk_ddi_destroy_hw_context = Some(dxgk_ddi_destroy_hw_context);
             table.dxgk_ddi_create_hw_queue = Some(dxgk_ddi_create_hw_queue);
@@ -3661,8 +3842,6 @@ impl DriverInitializationData {
             table.dxgk_ddi_set_video_protected_region = Some(dxgk_ddi_set_video_protected_region);
             table.dxgk_ddi_check_multi_plane_overlay_support3 =
                 Some(dxgk_ddi_check_multi_plane_overlay_support3);
-            table.dxgk_ddi_post_multi_plane_overlay_present =
-                Some(dxgk_ddi_post_multi_plane_overlay_present);
             table.dxgk_ddi_create_periodic_frame_notification =
                 Some(dxgk_ddi_create_periodic_frame_notification);
             table.dxgk_ddi_destroy_periodic_frame_notification =
@@ -10472,10 +10651,75 @@ unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support3(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_post_multi_plane_overlay_present(
+unsafe extern "system" fn dxgk_ddi_set_vid_pn_mpo(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgSetVidPnSourceAddressMpo,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"SMPO",
+        a.vid_pn_source_id as u64,
+        a.plane_count as u64,
+        a.p_planes as u64,
+        a.duration as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_vid_pn_mpo2(
+    _adapter: Pvoid,
+    args: *const DxgkArgSetVidPnSourceAddressMpo2,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"SMPO",
+        a.vid_pn_source_id as u64,
+        a.plane_count as u64,
+        a.p_planes as u64,
+        a.duration as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_post_mpo_present(
+    _adapter: Pvoid,
+    args: *const DxgkArgPostMultiPlaneOverlayPresent,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"PMPO",
+        a.vid_pn_target_id as u64,
+        a.physical_adapter_mask as u64,
+        a.layer_index as u64,
+        a.present_id,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_validate_update_alloc_property(
+    _adapter: Pvoid,
+    args: *const DxgkArgValidateUpdateAllocationProperty,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"VUAP",
+        a.h_allocation as u64,
+        a.supported_segment_set as u64,
+        a.preferred_segment as u64,
+        a.flags as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
