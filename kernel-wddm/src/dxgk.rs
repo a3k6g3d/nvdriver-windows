@@ -1057,6 +1057,58 @@ const _: () =
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_virtual_address) == 96);
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_umd_private_data_size) == 104);
 
+/// WDDM `DXGKARG_SETTARGETCONTENTTYPE` (slot 121, `DxgkDdiSetTargetContentType`).
+///
+/// Layout: {TargetId u32@0, ContentType u32@4} = 8 bytes.
+#[repr(C)]
+pub struct DxgkArgSetTargetContentType {
+    pub target_id: u32,
+    pub content_type: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTargetContentType>() == 8);
+const _: () = assert!(offset_of!(DxgkArgSetTargetContentType, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTargetContentType, content_type) == 4);
+
+/// WDDM `DXGKARG_SETTARGETANALOGCOPYPROTECTION` (slot 122, `DxgkDdiSetTargetAnalogCopyProtection`).
+///
+/// Layout: {TargetId u32@0, CopyProtectionType u32@4, APSTriggerBits u32@8, CopyProtectionSupport u32@12} = 16 bytes.
+#[repr(C)]
+pub struct DxgkArgSetTargetAnalogCopyProtection {
+    pub target_id: u32,
+    pub copy_protection_type: u32,
+    pub aps_trigger_bits: u32,
+    pub copy_protection_support: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTargetAnalogCopyProtection>() == 16);
+const _: () = assert!(offset_of!(DxgkArgSetTargetAnalogCopyProtection, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTargetAnalogCopyProtection, copy_protection_type) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetTargetAnalogCopyProtection, aps_trigger_bits) == 8);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgSetTargetAnalogCopyProtection,
+        copy_protection_support
+    ) == 12
+);
+
+/// WDDM `DXGKARG_DISPLAYDETECTCONTROL` (slot 124, `DxgkDdiDisplayDetectControl`).
+///
+/// Layout: {TargetId u32@0, Type u32@4, NonDestructiveOnly u32@8, Reserved u32@12} = 16 bytes.
+#[repr(C)]
+pub struct DxgkArgDisplayDetectControl {
+    pub target_id: u32,
+    pub detect_type: u32,
+    pub non_destructive_only: u32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgDisplayDetectControl>() == 16);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, detect_type) == 4);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, non_destructive_only) == 8);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, reserved) == 12);
+
 /// WDDM `DXGKARG_PATCH` (slot 25, `DxgkDdiPatch`).
 ///
 /// Layout (x64, 120 bytes):
@@ -2228,16 +2280,20 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTargetGamma) -> NtStatusRaw>,
     /// `+0x3c8` (slot 121): `DxgkDdiSetTargetContentType`
     pub dxgk_ddi_set_target_content_type:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgSetTargetContentType) -> NtStatusRaw>,
     /// `+0x3d0` (slot 122): `DxgkDdiSetTargetAnalogCopyProtection`
-    pub dxgk_ddi_set_target_analog_copy_protection:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_target_analog_copy_protection: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgSetTargetAnalogCopyProtection,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x3d8` (slot 123): `DxgkDdiSetTargetAdjustedColorimetry`
     pub dxgk_ddi_set_target_adjusted_colorimetry:
         Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
     /// `+0x3e0` (slot 124): `DxgkDdiDisplayDetectControl`
     pub dxgk_ddi_display_detect_control:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDisplayDetectControl) -> NtStatusRaw>,
     /// `+0x3e8` (slot 125): `DxgkDdiQueryConnectionChange`
     pub dxgk_ddi_query_connection_change:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -6701,15 +6757,39 @@ unsafe extern "system" fn dxgk_ddi_set_target_gamma(
 
 unsafe extern "system" fn dxgk_ddi_set_target_content_type(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgSetTargetContentType,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        klog::record(
+            b"SetTargetContentType",
+            (*args).target_id as u64,
+            (*args).content_type as u64,
+            0,
+            0,
+        );
+    }
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_set_target_analog_copy_protection(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgSetTargetAnalogCopyProtection,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        klog::record(
+            b"SetTargetAnalogCP",
+            (*args).target_id as u64,
+            (*args).copy_protection_type as u64,
+            0,
+            0,
+        );
+    }
     NtStatus::SUCCESS.raw()
 }
 
@@ -6723,8 +6803,20 @@ unsafe extern "system" fn dxgk_ddi_set_target_adjusted_colorimetry(
 
 unsafe extern "system" fn dxgk_ddi_display_detect_control(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgDisplayDetectControl,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        klog::record(
+            b"DisplayDetectControl",
+            (*args).target_id as u64,
+            (*args).detect_type as u64,
+            0,
+            0,
+        );
+    }
     NtStatus::SUCCESS.raw()
 }
 
