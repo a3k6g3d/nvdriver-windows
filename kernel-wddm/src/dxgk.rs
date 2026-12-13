@@ -1577,19 +1577,33 @@ const _: () = {
     assert!(size_of::<DxgkArgCloseAllocation>() == 0x10);
 };
 
-/// WDDM `DXGKARG_DESCRIBEALLOCATION` subset (`+0x00`: `hAllocation`, `+0x08`: `Width`, `+0x0c`: `Height`, `+0x10`: `Format`).
+/// WDDM `DXGKARG_DESCRIBEALLOCATION` (44 B): hAllocation, Width, Height, Format, MultisampleMethod, RefreshRate, PrivateDriverFormatAttribute, Flags, Rotation.
 #[repr(C)]
 pub struct DxgkArgDescribeAllocation {
     pub h_allocation: Pvoid,
     pub width: u32,
     pub height: u32,
     pub format: u32,
-    pub multisample_method: [u32; 2],
+    pub multisample_method: u32,
     pub refresh_rate: [u32; 2],
     pub private_driver_format_attribute: u32,
     pub flags: u32,
     pub rotation: u32,
 }
+const _: () = {
+    assert!(core::mem::size_of::<DxgkArgDescribeAllocation>() == 48);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, h_allocation) == 0);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, width) == 8);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, height) == 12);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, format) == 16);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, multisample_method) == 20);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, refresh_rate) == 24);
+    assert!(
+        core::mem::offset_of!(DxgkArgDescribeAllocation, private_driver_format_attribute) == 32
+    );
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, flags) == 36);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, rotation) == 40);
+};
 
 /// Exact x64 WDK `DXGK_PTE` (`0x10` B, `PageAddress` is byte-addressed PA/segment offset).
 #[repr(C)]
@@ -1810,7 +1824,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDestroyAllocation) -> NtStatusRaw>,
     /// `+0x0a8` (slot 21): `DxgkDdiDescribeAllocation` (`0x14188b4b0`)
     pub dxgk_ddi_describe_allocation:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgDescribeAllocation) -> NtStatusRaw>,
     /// `+0x0b0` (slot 22): `DxgkDdiGetStandardAllocationDriverData` (`0x14188ea70`)
     pub dxgk_ddi_get_standard_allocation_driver_data:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -4379,12 +4393,12 @@ unsafe extern "system" fn dxgk_ddi_destroy_allocation(
 
 unsafe extern "system" fn dxgk_ddi_describe_allocation(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgDescribeAllocation,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    let arg = unsafe { &mut *args.cast::<DxgkArgDescribeAllocation>() };
+    let arg = unsafe { &mut *args };
     if arg.width == 0 {
         arg.width = 1;
         arg.height = 1;
