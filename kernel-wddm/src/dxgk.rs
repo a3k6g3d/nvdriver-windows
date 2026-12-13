@@ -1045,6 +1045,23 @@ const _: () = assert!(offset_of!(DxgkArgSetPointerPosition, vid_pn_source_id) ==
 const _: () = assert!(offset_of!(DxgkArgSetPointerPosition, flags) == 4);
 const _: () = assert!(offset_of!(DxgkArgSetPointerPosition, position) == 8);
 
+/// WDDM `DXGKARG_SETPALETTE` (`d3dkmdt.h`): `VidPnSourceId`, `FirstEntry`,
+/// `NumEntries`, `pLookupTable` (a `D3DKMDT_PALETTEDATA*`).
+#[repr(C)]
+pub struct DxgkArgSetPalette {
+    pub vid_pn_source_id: u32,
+    pub first_entry: u32,
+    pub num_entries: u32,
+    pub _pad: u32,
+    pub p_lookup_table: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetPalette>() == 24);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, vid_pn_source_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, first_entry) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, num_entries) == 8);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, p_lookup_table) == 16);
+
 /// WDDM `DXGK_ENUM_PIVOT` (`d3dkmddi.h` L782-786): `VidPnSourceId`,
 /// `VidPnTargetId`.
 #[repr(C)]
@@ -1455,7 +1472,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_build_paging_buffer:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x0e8` (slot 29): `DxgkDdiSetPalette`
-    pub dxgk_ddi_set_palette: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_palette:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPalette) -> NtStatusRaw>,
     /// `+0x0f0` (slot 30): `DxgkDdiSetPointerPosition`
     pub dxgk_ddi_set_pointer_position:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPointerPosition) -> NtStatusRaw>,
@@ -5710,7 +5728,23 @@ unsafe extern "system" fn dxgk_ddi_patch(_adapter: Pvoid, _args: Pvoid) -> NtSta
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_palette(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_set_palette(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetPalette,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let source_id = unsafe { (*args).vid_pn_source_id };
+    let first_entry = unsafe { (*args).first_entry };
+    let num_entries = unsafe { (*args).num_entries };
+    klog::record(
+        b"SetPal",
+        source_id as u64,
+        first_entry as u64,
+        num_entries as u64,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
