@@ -1286,6 +1286,111 @@ const _: () = assert!(size_of::<DxgkArgEnumVidPnCofuncModality>() == 24);
 const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot_type) == 8);
 const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot) == 0xc);
 
+/// WDDM `DXGKARG_RENDER` (`d3dkmddi.h` L150-167): command buffer + DMA buffer
+/// + allocation/patch lists for a single render dispatch.
+#[repr(C)]
+pub struct DxgkArgRender {
+    pub p_command: *const c_void,
+    pub command_length: u32,
+    pub _pad0: u32,
+    pub p_dma_buffer: *mut c_void,
+    pub dma_size: u32,
+    pub _pad1: u32,
+    pub p_dma_buffer_private_data: *mut c_void,
+    pub dma_buffer_private_data_size: u32,
+    pub _pad2: u32,
+    pub p_allocation_list: *const c_void,
+    pub allocation_list_size: u32,
+    pub _pad3: u32,
+    pub p_patch_location_list_in: *const c_void,
+    pub patch_location_list_in_size: u32,
+    pub _pad4: u32,
+    pub p_patch_location_list_out: *mut c_void,
+    pub patch_location_list_out_size: u32,
+    pub _pad5: u32,
+    pub multipass_offset: u32,
+    pub dma_buffer_segment_id: u32,
+    pub dma_buffer_physical_address: i64,
+}
+
+const _: () = assert!(size_of::<DxgkArgRender>() == 112);
+const _: () = assert!(offset_of!(DxgkArgRender, p_command) == 0);
+const _: () = assert!(offset_of!(DxgkArgRender, command_length) == 8);
+const _: () = assert!(offset_of!(DxgkArgRender, p_dma_buffer) == 16);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_size) == 24);
+const _: () = assert!(offset_of!(DxgkArgRender, p_dma_buffer_private_data) == 32);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_buffer_private_data_size) == 40);
+const _: () = assert!(offset_of!(DxgkArgRender, p_allocation_list) == 48);
+const _: () = assert!(offset_of!(DxgkArgRender, allocation_list_size) == 56);
+const _: () = assert!(offset_of!(DxgkArgRender, p_patch_location_list_in) == 64);
+const _: () = assert!(offset_of!(DxgkArgRender, patch_location_list_in_size) == 72);
+const _: () = assert!(offset_of!(DxgkArgRender, p_patch_location_list_out) == 80);
+const _: () = assert!(offset_of!(DxgkArgRender, patch_location_list_out_size) == 88);
+const _: () = assert!(offset_of!(DxgkArgRender, multipass_offset) == 96);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_buffer_segment_id) == 100);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_buffer_physical_address) == 104);
+
+/// WDDM `DXGKARG_PRESENT` (`d3dkmddi.h` L256-299, WDDM 2.0+): present/flip
+/// arguments including DMA buffer, destination rect, flip interval and flags.
+#[repr(C)]
+pub struct DxgkArgPresent {
+    pub p_dma_buffer: *mut c_void,
+    pub dma_size: u32,
+    pub _pad0: u32,
+    pub p_dma_buffer_private_data: *mut c_void,
+    pub dma_buffer_private_data_size: u32,
+    pub _pad1: u32,
+    pub p_allocation_list: *const c_void,
+    pub p_patch_location_list_out: *mut c_void,
+    pub patch_location_list_out_size: u32,
+    pub _pad2: u32,
+    pub multipass_offset: u32,
+    pub color: u32,
+    pub dst_rect: DxgkRect,
+    pub src_rect: DxgkRect,
+    pub sub_rect_cnt: u32,
+    pub _pad3: u32,
+    pub p_dst_sub_rects: *const DxgkRect,
+    pub flip_interval: u32,
+    pub flags: u32,
+    pub dma_buffer_segment_id: u32,
+    pub _pad4: u32,
+    pub dma_buffer_physical_address: i64,
+    pub reserved: u32,
+    pub _pad5: u32,
+    pub dma_buffer_gpu_virtual_address: u64,
+    pub num_src_allocations: u32,
+    pub num_dst_allocations: u32,
+    pub private_driver_data_size: u32,
+    pub _pad6: u32,
+    pub p_private_driver_data: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgPresent>() == 176);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_dma_buffer) == 0);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_size) == 8);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_dma_buffer_private_data) == 16);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_private_data_size) == 24);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_allocation_list) == 32);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_patch_location_list_out) == 40);
+const _: () = assert!(offset_of!(DxgkArgPresent, patch_location_list_out_size) == 48);
+const _: () = assert!(offset_of!(DxgkArgPresent, multipass_offset) == 56);
+const _: () = assert!(offset_of!(DxgkArgPresent, color) == 60);
+const _: () = assert!(offset_of!(DxgkArgPresent, dst_rect) == 64);
+const _: () = assert!(offset_of!(DxgkArgPresent, src_rect) == 80);
+const _: () = assert!(offset_of!(DxgkArgPresent, sub_rect_cnt) == 96);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_dst_sub_rects) == 104);
+const _: () = assert!(offset_of!(DxgkArgPresent, flip_interval) == 112);
+const _: () = assert!(offset_of!(DxgkArgPresent, flags) == 116);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_segment_id) == 120);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_physical_address) == 128);
+const _: () = assert!(offset_of!(DxgkArgPresent, reserved) == 136);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_gpu_virtual_address) == 144);
+const _: () = assert!(offset_of!(DxgkArgPresent, num_src_allocations) == 152);
+const _: () = assert!(offset_of!(DxgkArgPresent, num_dst_allocations) == 156);
+const _: () = assert!(offset_of!(DxgkArgPresent, private_driver_data_size) == 160);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_private_driver_data) == 168);
+
 /// `D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE` (`d3dkmdt.h` L1303-1312).
 const EPT_VIDPN_SOURCE: u32 = 1;
 
@@ -1758,9 +1863,11 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_close_allocation:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCloseAllocation) -> NtStatusRaw>,
     /// `+0x1a8` (slot 53): `DxgkDdiRender`
-    pub dxgk_ddi_render: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_render:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgRender) -> NtStatusRaw>,
     /// `+0x1b0` (slot 54): `DxgkDdiPresent`
-    pub dxgk_ddi_present: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_present:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgPresent) -> NtStatusRaw>,
     /// `+0x1b8..+0x1c8`: `UpdateOverlay`, `FlipOverlay`, `DestroyOverlay` (3 slots)
     pub _reserved_1b8_1d0: [Pvoid; 3],
     /// `+0x1d0` (slot 58): `DxgkDdiCreateContext`
@@ -4293,17 +4400,43 @@ unsafe extern "system" fn dxgk_ddi_open_allocation(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_render(h_context: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_render(
+    h_context: Pvoid,
+    args: *mut DxgkArgRender,
+) -> NtStatusRaw {
     if h_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &*args };
+    // Best-effort: log the DMA buffer size and command length via klog,
+    // then return SUCCESS (the real render dispatch is not yet implemented).
+    klog::record(
+        b"Render",
+        arg.dma_size as u64,
+        arg.command_length as u64,
+        0,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_present(h_context: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_present(
+    h_context: Pvoid,
+    args: *mut DxgkArgPresent,
+) -> NtStatusRaw {
     if h_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &*args };
+    // Best-effort: log the DMA buffer size and flip interval via klog,
+    // then return SUCCESS (the real present/flip is not yet implemented).
+    klog::record(
+        b"Present",
+        arg.dma_size as u64,
+        arg.flip_interval as u64,
+        0,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
