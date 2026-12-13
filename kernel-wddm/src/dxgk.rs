@@ -628,14 +628,103 @@ pub struct DxgkArgControlInterrupt3 {
     pub vid_pn_source_id: u32,
 }
 
-/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3` header subset.
+/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3` (d3dkmddi.h,
+/// 64 bytes on x64): the full MPO3 flip argument. `pp_plates` is an array of
+/// `PlaneCount` pointers to `DxgkMultiplaneOverlayPlane3`.
 #[repr(C)]
 pub struct DxgkArgSetVidPnSourceAddressMpo3 {
     pub vid_pn_source_id: u32,
     pub input_flags: u32,
     pub output_flags: u32,
     pub plane_count: u32,
+    pub pp_planes: *mut *const DxgkMultiplaneOverlayPlane3,
+    pub p_post_composition: Pvoid,
+    pub duration: u64,
+    pub p_hdr_meta_data: Pvoid,
+    pub target_flip_time: i64,
 }
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVidPnSourceAddressMpo3>() == 56);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, pp_planes) == 0x10);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, p_post_composition) == 0x18);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, duration) == 0x20);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, p_hdr_meta_data) == 0x28);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, target_flip_time) == 0x30);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES3` (d3dkmddi.h): overlay plane
+/// attributes. Three `RECT`s (16 bytes each: `left`, `top`, `right`, `bottom`
+/// as `i32`), then rotation/blend/color-space/stretch enums, the SDR white
+/// level in nits, and the dirty-rect list.
+#[repr(C)]
+pub struct DxgkMultiplaneOverlayAttributes3 {
+    pub flags: u32,
+    pub src_rect: DxgkRect,
+    pub dst_rect: DxgkRect,
+    pub clip_rect: DxgkRect,
+    pub rotation: u32,
+    pub blend: u32,
+    pub color_space_type: u32,
+    pub stretch_quality: u32,
+    pub sdr_white_level: f32,
+    pub dirty_rect_cnt: u32,
+    pub p_dirty_rects: Pvoid,
+}
+
+/// WDDM `RECT` (windef.h): four signed coordinates.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkRect>() == 16);
+const _: () = assert!(core::mem::size_of::<DxgkMultiplaneOverlayAttributes3>() == 88);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayAttributes3, dst_rect) == 20);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE3` (d3dkmddi.h): one overlay plane in
+/// an MPO3 flip. `layer_index` 0 is the top plane; `present_id` is the
+/// per-plane completion identifier; `input_flags`/`output_flags` are the
+/// plane-specific flag unions; `plane_attributes` carries the geometry.
+#[repr(C)]
+pub struct DxgkMultiplaneOverlayPlane3 {
+    pub layer_index: u32,
+    pub present_id: u64,
+    pub input_flags: u32,
+    pub output_flags: u32,
+    pub max_immediate_flip_line: i32,
+    pub context_count: u32,
+    pub pp_context_data: Pvoid,
+    pub driver_private_data_size: u32,
+    pub p_driver_private_data: Pvoid,
+    pub plane_attributes: DxgkMultiplaneOverlayAttributes3,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiplaneOverlayPlane3>() == 144);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, present_id) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, input_flags) == 0x10);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, output_flags) == 0x14);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, max_immediate_flip_line) == 0x18);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, plane_attributes) == 0x38);
+
+/// `DXGK_PLANE_SPECIFIC_INPUT_FLAGS` bits (d3dkmddi.h).
+const PLANE_INPUT_ENABLED: u32 = 1 << 0;
+const PLANE_INPUT_FLIP_IMMEDIATE: u32 = 1 << 1;
+#[allow(dead_code)] // documented for the MPO3 DDI; not consumed yet
+const PLANE_INPUT_FLIP_ON_NEXT_VSYNC: u32 = 1 << 2;
+
+/// `DXGK_PLANE_SPECIFIC_OUTPUT_FLAGS` bits (d3dkmddi.h).
+const PLANE_OUTPUT_FLIP_CONVERTED_TO_IMMEDIATE: u32 = 1 << 0;
+#[allow(dead_code)] // documented for the MPO3 DDI; not consumed yet
+const PLANE_OUTPUT_POST_PRESENT_NEEDED: u32 = 1 << 1;
+#[allow(dead_code)] // documented for the MPO3 DDI; not consumed yet
+const PLANE_OUTPUT_HSYNC_INTERRUPT_COMPLETION: u32 = 1 << 2;
 
 /// WDDM `D3DKMDT_HMONITORSOURCEMODESET` — an opaque handle for the OS-owned
 /// monitor source mode set (a `DECLARE_HANDLE`: pointer-sized).
@@ -3200,14 +3289,63 @@ unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_address_mpo3(
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
     let arg = unsafe { &*args };
-    NtStatus::from_nv_status(ctx.display.flip_primary(
+
+    // The MPO3 flip must carry at least one plane and a plane array.
+    if arg.plane_count == 0 || arg.pp_planes.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+
+    // Walk the plane array: count enabled planes, take the first enabled
+    // plane's destination rectangle as the on-screen geometry, and promote
+    // VSYNC flips to immediate flips when the OS asks and the line allows.
+    let mut enabled_planes: u32 = 0;
+    let mut dst_w: u32 = 0;
+    let mut dst_h: u32 = 0;
+    let planes = unsafe { core::slice::from_raw_parts(arg.pp_planes, arg.plane_count as usize) };
+    for plane_ptr in planes {
+        if plane_ptr.is_null() {
+            continue;
+        }
+        let plane = unsafe { &**plane_ptr };
+        let attrs = &plane.plane_attributes;
+        let w = attrs.dst_rect.right.wrapping_sub(attrs.dst_rect.left);
+        let h = attrs.dst_rect.bottom.wrapping_sub(attrs.dst_rect.top);
+        if plane.input_flags & PLANE_INPUT_ENABLED != 0 {
+            enabled_planes = enabled_planes.saturating_add(1);
+            if dst_w == 0 && w > 0 && h > 0 {
+                dst_w = w as u32;
+                dst_h = h as u32;
+            }
+        }
+        // Promote a VSYNC flip to an immediate flip when the OS requested it
+        // and the hardware has not started scanning past the flip line.
+        if plane.input_flags & PLANE_INPUT_FLIP_IMMEDIATE != 0 && plane.max_immediate_flip_line >= 0
+        {
+            let inner = *plane_ptr as *mut DxgkMultiplaneOverlayPlane3;
+            unsafe {
+                (*inner).output_flags |= PLANE_OUTPUT_FLIP_CONVERTED_TO_IMMEDIATE;
+            }
+        }
+    }
+
+    // MPO3 carries no primary segment/address (the planes reference contexts,
+    // not a linear primary surface), so the primary address stays at the
+    // overlay base the engine programs; the plane count is what matters.
+    let status = ctx.display.flip_primary(
         arg.vid_pn_source_id,
         2,
         0,
-        arg.plane_count,
+        enabled_planes.max(1),
         Some(&mut ctx.bar0_map),
-    ))
-    .raw()
+    );
+    klog::record(
+        b"Mpo3Flp",
+        dst_w as u64 | (dst_h as u64) << 32,
+        arg.vid_pn_source_id as u64,
+        enabled_planes as u64,
+        arg.plane_count as u64,
+    );
+    NtStatus::from_nv_status(status).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_visibility(
