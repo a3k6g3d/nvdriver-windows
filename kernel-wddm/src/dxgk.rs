@@ -514,6 +514,26 @@ const _: () = assert!(
 );
 const _: () = assert!(offset_of!(DxgkArgRecommendFunctionalVidPn, request_reason) == 24);
 
+/// WDDM `D3DKMDT_VIDPN_PRESENT_PATH` header (first 28 bytes: source, target, importance, transformation).
+/// Used by `DxgkDdiUpdateActiveVidPnPresentPath` to log the present path configuration.
+#[repr(C)]
+pub struct DxgkVidPnPresentPathHeader {
+    pub vid_pn_source_id: u32,
+    pub vid_pn_target_id: u32,
+    pub importance_ordinal: i32,
+    pub scaling: i32,
+    pub scaling_support: u32,
+    pub rotation: i32,
+    pub rotation_support: u32,
+}
+
+const _: () = assert!(size_of::<DxgkVidPnPresentPathHeader>() == 28);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, vid_pn_source_id) == 0);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, vid_pn_target_id) == 4);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, importance_ordinal) == 8);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, scaling) == 12);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, rotation) == 20);
+
 /// WDDM `DXGKARG_SETVIDPNSOURCEADDRESS` (`+0x00`: `VidPnSourceId`, `+0x04`: `PrimarySegment`, `+0x08`: `PrimaryAddress`).
 #[repr(C)]
 pub struct DxgkArgSetVidPnSourceAddress {
@@ -1401,7 +1421,7 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_commit_vid_pn: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x158` (slot 43): `DxgkDdiUpdateActiveVidPnPresentPath`
     pub dxgk_ddi_update_active_vid_pn_present_path:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkVidPnPresentPathHeader) -> NtStatusRaw>,
     /// `+0x160` (slot 44): `DxgkDdiRecommendMonitorModes` (WDK `dispmprt.h`)
     pub dxgk_ddi_recommend_monitor_modes:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -3143,11 +3163,19 @@ unsafe extern "system" fn dxgk_ddi_commit_vid_pn(
 
 unsafe extern "system" fn dxgk_ddi_update_active_vid_pn_present_path(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkVidPnPresentPathHeader,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let path = unsafe { &*args };
+    klog::record(
+        b"UpdVidPn",
+        path.vid_pn_source_id as u64,
+        path.vid_pn_target_id as u64,
+        path.rotation as u64,
+        path.scaling as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
