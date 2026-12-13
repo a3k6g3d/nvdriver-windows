@@ -2155,7 +2155,8 @@ pub struct DriverInitializationData {
     // ControlModeBehavior and UpdateMonitorLinkInfo are separate display DDIs.
     pub _reserved_360_370: [Pvoid; 2],
     /// `+0x370` (slot 110): `DxgkDdiCreateHwContext`
-    pub dxgk_ddi_create_hw_context: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_create_hw_context:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateHwContext) -> NtStatusRaw>,
     /// `+0x378` (slot 111): `DxgkDdiDestroyHwContext`
     pub dxgk_ddi_destroy_hw_context: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x380` (slot 112): `DxgkDdiCreateHwQueue`
@@ -8904,7 +8905,7 @@ unsafe extern "system" fn dxgk_ddi_get_node_metadata(
 
 /// WDDM 2.4+ `DXGKARG_CREATEHWCONTEXT` (`0x28` B) for Hardware-Accelerated GPU Scheduling (HAGS).
 #[repr(C)]
-struct DxgkArgCreateHwContext {
+pub struct DxgkArgCreateHwContext {
     pub h_hw_context: Pvoid,
     pub node_ordinal: u32,
     pub engine_affinity: u32,
@@ -8915,7 +8916,20 @@ struct DxgkArgCreateHwContext {
     pub _pad: u32,
 }
 
-unsafe extern "system" fn dxgk_ddi_create_hw_context(device: Pvoid, args: Pvoid) -> NtStatusRaw {
+const _: () = assert!(size_of::<DxgkArgCreateHwContext>() == 40);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, h_hw_context) == 0);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, node_ordinal) == 8);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, engine_affinity) == 12);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, flags) == 16);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, private_driver_data_size) == 20);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, p_private_driver_data) == 24);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, context_info_flags) == 32);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, _pad) == 36);
+
+unsafe extern "system" fn dxgk_ddi_create_hw_context(
+    device: Pvoid,
+    args: *mut DxgkArgCreateHwContext,
+) -> NtStatusRaw {
     if device.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
@@ -8924,7 +8938,7 @@ unsafe extern "system" fn dxgk_ddi_create_hw_context(device: Pvoid, args: Pvoid)
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &mut *dev.adapter };
-    let arg = unsafe { &mut *args.cast::<DxgkArgCreateHwContext>() };
+    let arg = unsafe { &mut *args };
     let handle = {
         let _guard = unsafe { ctx.state_lock.lock_raise_to_dpc() };
         match ctx
