@@ -984,6 +984,33 @@ const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_buffer_private
 const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_allocation_list) == 56);
 const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, allocation_list_size) == 64);
 const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, multipass_offset) == 68);
+
+/// WDDM `DXGKARG_SETVIDEOPROTECTEDREGION` (48 bytes): arg for slot 103.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgSetVideoProtectedRegion {
+    pub physical_adapter_index: u32,
+    pub segment_index: u32,
+    pub vpr_index: u32,
+    pub _pad: u32,
+    pub current_start_offset: usize,
+    pub current_size: usize,
+    pub new_start_offset: usize,
+    pub new_size: usize,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVideoProtectedRegion>() == 48);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, physical_adapter_index) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, segment_index) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, vpr_index) == 8);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, current_start_offset) == 16);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, current_size) == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, new_start_offset) == 32);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, new_size) == 40);
+
 /// WDDM `D3DKMDT_HMONITORSOURCEMODESET` — an opaque handle for the OS-owned
 /// monitor source mode set (a `DECLARE_HANDLE`: pointer-sized).
 pub type DxgkHMonitorSourceModeSet = *mut core::ffi::c_void;
@@ -2988,9 +3015,11 @@ pub struct DriverInitializationData {
     /// `+0x330` (slot 102): `DxgkDdiSetStablePowerState` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_set_stable_power_state:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetStablePowerState)>,
-    /// `+0x338..+0x340`: `SetVideoProtectedRegion`, `CheckMultiPlaneOverlaySupport3` (2 slots)
-    pub dxgk_ddi_set_video_protected_region:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    /// `+0x338` (slot 103): `DxgkDdiSetVideoProtectedRegion`
+    pub dxgk_ddi_set_video_protected_region: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSetVideoProtectedRegion) -> NtStatusRaw,
+    >,
+    /// `+0x340` (slot 104): `DxgkDdiCheckMultiPlaneOverlaySupport3`
     pub dxgk_ddi_check_multi_plane_overlay_support3:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x348` (slot 105): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3` (non-paged)
@@ -3488,6 +3517,7 @@ impl DriverInitializationData {
             table.dxgk_ddi_create_process = Some(dxgk_ddi_create_process);
             table.dxgk_ddi_destroy_process = Some(dxgk_ddi_destroy_process);
             table.dxgk_ddi_set_stable_power_state = Some(dxgk_ddi_set_stable_power_state);
+            table.dxgk_ddi_set_video_protected_region = Some(dxgk_ddi_set_video_protected_region);
             table.dxgk_ddi_set_vid_pn_source_address_mpo3 =
                 Some(dxgk_ddi_set_vid_pn_source_address_mpo3);
             table.dxgk_ddi_create_hw_context = Some(dxgk_ddi_create_hw_context);
@@ -10290,7 +10320,7 @@ unsafe extern "system" fn dxgk_ddi_format_history_buffer(
 
 unsafe extern "system" fn dxgk_ddi_set_video_protected_region(
     _adapter: Pvoid,
-    _args: Pvoid,
+    _args: *const DxgkArgSetVideoProtectedRegion,
 ) -> NtStatusRaw {
     NtStatus::NOT_SUPPORTED.raw()
 }
