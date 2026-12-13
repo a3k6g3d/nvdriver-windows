@@ -1155,6 +1155,41 @@ const _: () = assert!(size_of::<DxgkPreStartInfo>() == 8);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, input) == 0);
 const _: () = assert!(offset_of!(DxgkPreStartInfo, output) == 4);
 
+/// WDDM `DXGK_DISPLAY_INFORMATION` (slot 75, `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`).
+///
+/// Layout: Width u32@0, Height u32@4, Pitch u32@8, ColorFormat u32@12,
+///         PhysicAddress i64@16, TargetId u32@24, AcpiId u32@28.
+/// Total: 32 bytes.
+#[repr(C)]
+pub struct DxgkDisplayInformation {
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub color_format: u32,
+    pub physic_address: i64,
+    pub target_id: u32,
+    pub acpi_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkDisplayInformation>() == 32);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, width) == 0);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, height) == 4);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, pitch) == 8);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, color_format) == 12);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, physic_address) == 16);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, target_id) == 24);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, acpi_id) == 28);
+
+/// WDDM `DXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS` (slot 76, `DxgkDdiSystemDisplayEnable`).
+///
+/// Layout: union {struct {UINT Reserved:32}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkArgSystemDisplayEnableFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSystemDisplayEnableFlags>() == 4);
+
 /// WDDM `DXGK_GPUCLOCKDATA_FLAGS` (slot 87, `DxgkDdiCalibrateGpuClock`).
 ///
 /// Layout: union {struct {UINT ContextManagementProcessor:1, Reserved:31}; UINT Value} = 4 bytes.
@@ -2336,10 +2371,17 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgResetEngine) -> NtStatusRaw>,
     /// `+0x258` (slot 75): `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`
     pub dxgk_ddi_stop_device_and_release_post_display_ownership:
-        Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkDisplayInformation) -> NtStatusRaw>,
     /// `+0x260` (slot 76): `DxgkDdiSystemDisplayEnable`
     pub dxgk_ddi_system_display_enable: Option<
-        unsafe extern "system" fn(Pvoid, u32, Pvoid, *mut u32, *mut u32, *mut u32) -> NtStatusRaw,
+        unsafe extern "system" fn(
+            Pvoid,
+            u32,
+            *const DxgkArgSystemDisplayEnableFlags,
+            *mut u32,
+            *mut u32,
+            *mut u32,
+        ) -> NtStatusRaw,
     >,
     /// `+0x268` (slot 77): `DxgkDdiSystemDisplayWrite`
     pub dxgk_ddi_system_display_write:
@@ -6711,26 +6753,31 @@ unsafe extern "system" fn dxgk_ddi_query_vid_pn_hw_capability(
 
 unsafe extern "system" fn dxgk_ddi_stop_device_and_release_post_display_ownership(
     miniport_device_context: Pvoid,
-    _target_id: u32,
-    display_info: Pvoid,
+    target_id: u32,
+    display_info: *mut DxgkDisplayInformation,
 ) -> NtStatusRaw {
     if !display_info.is_null() {
-        let out = unsafe { core::slice::from_raw_parts_mut(display_info.cast::<u8>(), 0x28) };
-        for b in out.iter_mut() {
-            *b = core::hint::black_box(0);
-        }
+        let info = unsafe { &*display_info };
+        klog::record(
+            b"StopDevRel",
+            u64::from(target_id),
+            u64::from(info.width),
+            u64::from(info.height),
+            u64::from(info.pitch),
+        );
     }
     unsafe { dxgk_ddi_stop_device(miniport_device_context) }
 }
 
 unsafe extern "system" fn dxgk_ddi_system_display_enable(
     _miniport_device_context: Pvoid,
-    _target_id: u32,
-    _flags: Pvoid,
+    target_id: u32,
+    _flags: *const DxgkArgSystemDisplayEnableFlags,
     _width: *mut u32,
     _height: *mut u32,
     _color_format: *mut u32,
 ) -> NtStatusRaw {
+    klog::record(b"SysDispEn", u64::from(target_id), 0, 0, 0);
     NtStatus::NOT_SUPPORTED.raw()
 }
 
