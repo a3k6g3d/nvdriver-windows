@@ -2963,7 +2963,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_get_node_metadata:
         Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkArgGetNodeMetadata) -> NtStatusRaw>,
     /// `+0x2a0` (slot 84): `DxgkDdiSetPowerPState`
-    pub _reserved_2a0: Pvoid,
+    pub dxgk_ddi_set_power_p_state:
+        Option<unsafe extern "system" fn(Pvoid, u32, u32) -> NtStatusRaw>,
     /// `+0x2a8` (slot 85): `DxgkDdiControlInterrupt2` (8-byte struct passed by value in `RDX`)
     pub dxgk_ddi_control_interrupt2:
         Option<unsafe extern "system" fn(Pvoid, DxgkArgControlInterrupt2) -> NtStatusRaw>,
@@ -3232,6 +3233,7 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_vid_pn_mpo) == 0x288);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_notify_surprise_removal) == 0x290);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_node_metadata) == 0x298);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_power_p_state) == 0x2a0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt2) == 0x2a8);
     assert!(
         offset_of!(
@@ -3502,6 +3504,7 @@ impl DriverInitializationData {
                 Some(dxgk_ddi_power_runtime_control_request);
             table.dxgk_ddi_notify_surprise_removal = Some(dxgk_ddi_notify_surprise_removal);
             table.dxgk_ddi_get_node_metadata = Some(dxgk_ddi_get_node_metadata);
+            table.dxgk_ddi_set_power_p_state = Some(dxgk_ddi_set_power_p_state);
             table.dxgk_ddi_control_interrupt2 = Some(dxgk_ddi_control_interrupt2);
             table.dxgk_ddi_check_multi_plane_overlay_support =
                 Some(dxgk_ddi_check_multi_plane_overlay_support);
@@ -10467,6 +10470,21 @@ unsafe extern "system" fn dxgk_ddi_get_post_composition_caps(
         *w.add(1) = 0x3f80_0000;
         *w.add(2) = 0x3f80_0000;
     }
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_power_p_state(
+    _adapter: Pvoid,
+    component_index: u32,
+    requested_p_state: u32,
+) -> NtStatusRaw {
+    klog::record(
+        b"PPS",
+        component_index as u64,
+        requested_p_state as u64,
+        0,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
