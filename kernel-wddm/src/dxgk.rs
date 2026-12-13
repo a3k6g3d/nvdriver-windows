@@ -1032,6 +1032,64 @@ const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, engine_status) == 8);
 /// `DXGK_ENGINESTATUS.Responsive` bit (bit 0 of the union `Value`).
 const DXGK_ENGINESTATUS_RESPONSIVE: u32 = 1;
 
+/// WDDM `DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA` (56 bytes): the standard
+/// allocation type, a union of creation-data pointers, allocation and resource
+/// private-driver-data buffers with their sizes, and the physical adapter index.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgGetStandardAllocationDriverData {
+    pub standard_allocation_type: u32,
+    pub _pad0: u32,
+    pub p_create_data: *mut core::ffi::c_void,
+    pub p_allocation_private_driver_data: *mut core::ffi::c_void,
+    pub allocation_private_driver_data_size: u32,
+    pub _pad1: u32,
+    pub p_resource_private_driver_data: *mut core::ffi::c_void,
+    pub resource_private_driver_data_size: u32,
+    pub _pad2: u32,
+    pub physical_adapter_index: u32,
+    pub _pad3: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgGetStandardAllocationDriverData>() == 56);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        standard_allocation_type
+    ) == 0
+);
+const _: () = assert!(offset_of!(DxgkArgGetStandardAllocationDriverData, p_create_data) == 8);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        p_allocation_private_driver_data
+    ) == 16
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        allocation_private_driver_data_size
+    ) == 24
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        p_resource_private_driver_data
+    ) == 32
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        resource_private_driver_data_size
+    ) == 40
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        physical_adapter_index
+    ) == 48
+);
+
 /// WDDM `DXGKARG_CANCELCOMMAND` (slot 78, `DxgkDdiCancelCommand`).
 ///
 /// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L2812-2844.
@@ -1969,8 +2027,12 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_describe_allocation:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgDescribeAllocation) -> NtStatusRaw>,
     /// `+0x0b0` (slot 22): `DxgkDdiGetStandardAllocationDriverData` (`0x14188ea70`)
-    pub dxgk_ddi_get_standard_allocation_driver_data:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_get_standard_allocation_driver_data: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *mut DxgkArgGetStandardAllocationDriverData,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x0b8` (slot 23): `DxgkDdiAcquireSwizzlingRange`
     pub dxgk_ddi_acquire_swizzling_range:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -6261,57 +6323,41 @@ unsafe extern "system" fn dxgk_ddi_signal_monitored_fence(
 
 unsafe extern "system" fn dxgk_ddi_get_standard_allocation_driver_data(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgGetStandardAllocationDriverData,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    #[repr(C)]
-    struct GetStdAllocArgs {
-        std_type: u32,
-        _pad0: u32,
-        p_type_data: Pvoid,
-        p_alloc_priv: *mut u8,
-        alloc_priv_size: u32,
-        _pad1: u32,
-        p_res_priv: *mut u8,
-        res_priv_size: u32,
-        phys_adapter_idx: u32,
-    }
-    const _: () = {
-        assert!(size_of::<GetStdAllocArgs>() == 0x30);
-        assert!(offset_of!(GetStdAllocArgs, phys_adapter_idx) == 0x2c);
-    };
-    let a = unsafe { &mut *args.cast::<GetStdAllocArgs>() };
+    let a = unsafe { &mut *args };
     // Type 6 is the WDDM 3.2 fence storage query. This WDDM 2.6
     // miniport has no such union member.
-    if a.std_type == 6 {
+    if a.standard_allocation_type == 6 {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     use nv_win_core::{surface, wddm_state::AllocationInput};
     const BYTES: usize = AllocationInput::PRIVATE_BYTES;
     // A null output only asks for the allocation-private size (1418c9d5f).
-    if a.p_alloc_priv.is_null() {
-        a.alloc_priv_size = BYTES as u32;
+    if a.p_allocation_private_driver_data.is_null() {
+        a.allocation_private_driver_data_size = BYTES as u32;
         return NtStatus::SUCCESS.raw();
     }
-    if (a.alloc_priv_size as usize) < BYTES {
-        a.alloc_priv_size = BYTES as u32;
+    if (a.allocation_private_driver_data_size as usize) < BYTES {
+        a.allocation_private_driver_data_size = BYTES as u32;
         return NtStatus::BUFFER_TOO_SMALL.raw();
     }
     // SAFETY: VidMm owns the validated output for this call. Each input
     // below is a separate, naturally aligned WDK type-specific structure.
-    let out = unsafe { &mut *a.p_alloc_priv.cast::<[u8; BYTES]>() };
+    let out = unsafe { &mut *a.p_allocation_private_driver_data.cast::<[u8; BYTES]>() };
     surface::initialize(out);
-    if a.phys_adapter_idx != 0 || a.p_type_data.is_null() {
+    if a.physical_adapter_index != 0 || a.p_create_data.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    let Some(words) = surface::input_words(a.std_type) else {
+    let Some(words) = surface::input_words(a.standard_allocation_type) else {
         return NtStatus::INVALID_PARAMETER.raw();
     };
     // SAFETY: Access only the required prefix of the selected member.
-    let data = unsafe { core::slice::from_raw_parts_mut(a.p_type_data.cast::<u32>(), words) };
-    surface::generate(out, a.std_type, data).raw()
+    let data = unsafe { core::slice::from_raw_parts_mut(a.p_create_data.cast::<u32>(), words) };
+    surface::generate(out, a.standard_allocation_type, data).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_create_context(
