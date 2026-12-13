@@ -32,6 +32,7 @@ nvdriver_wddm.sys = 1
 %NV_RTX5070TI_DESC% = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2C05
 %NV_RTX4050M_DESC%  = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_28A1
 %NV_RTX5070_DESC%   = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2F04
+%NV_RTX5060TI_DESC% = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2D04
 %NV_GTX1650S_DESC%  = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2187
 ; Blackwell 1 (GB100 / B200) & Rubin (GR100)
 %NV_B200_DESC%      = NvDriver_WDDM_Install, PCI\VEN_10DE&DEV_2901
@@ -106,6 +107,7 @@ NV_RTX5080_DESC   = "NVIDIA GeForce RTX 5080 (nvdriver-windows)"
 NV_RTX5070TI_DESC = "NVIDIA GeForce RTX 5070 Ti (nvdriver-windows)"
 NV_RTX4050M_DESC  = "NVIDIA GeForce RTX 4050 Laptop GPU (nvdriver-windows)"
 NV_RTX5070_DESC   = "NVIDIA GeForce RTX 5070 (nvdriver-windows)"
+NV_RTX5060TI_DESC = "NVIDIA GeForce RTX 5060 Ti (nvdriver-windows)"
 NV_GTX1650S_DESC  = "NVIDIA GeForce GTX 1650 SUPER (nvdriver-windows)"
 NV_B200_DESC      = "NVIDIA B200 (nvdriver-windows)"
 NV_H100_DESC      = "NVIDIA H100 (nvdriver-windows)"

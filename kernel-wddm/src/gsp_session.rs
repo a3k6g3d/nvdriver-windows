@@ -1410,6 +1410,21 @@ impl GspRuntimeSession {
         );
         self.rpc_seq = 0;
         self.interfaces.bind(R620Interfaces::INITIAL);
+        // Cross-check the host PDO PCI snapshot (now supplied to the boot TLV via
+        // BootBoard.identity) against the BAR0 config mirror read here, so GspPciId
+        // reports whichever NVIDIA GPU the driver bound to from both sources.
+        // Config space: +0x00 = vendor(lo16)|device(hi16), +0x08 = revision,
+        // +0x2c = subsystem_vendor(lo16)|subsystem_device(hi16).
+        let cfg_vnd_dev = bar0.read32(pci_cfg_base);
+        let cfg_rev = bar0.read32(pci_cfg_base + 0x08) & 0xff;
+        let cfg_subsys = bar0.read32(pci_cfg_base + 0x2c);
+        klog::record(
+            b"GspPciId",
+            u64::from(cfg_vnd_dev),
+            u64::from(cfg_rev),
+            u64::from(cfg_subsys),
+            u64::from(board.identity[0]),
+        );
         let sys_info = GspSystemInfo {
             gpu_phys_addr: bar0_info.physical_address,
             gpu_phys_fb_addr: bar1_info.physical_address,
@@ -1428,6 +1443,9 @@ impl GspRuntimeSession {
             } else {
                 0x1000
             },
+            // Use the host PDO PCI snapshot (BootBoard.identity, built at dxgk.rs:2512
+            // from the real config space) for the boot TLV. The BAR0-mirror reads above
+            // are kept only as the GspPciId diagnostic cross-check.
             pci_vendor_device_id: board.identity[0],
             pci_sub_id: board.identity[1],
             pci_rev_id: board.identity[2],
