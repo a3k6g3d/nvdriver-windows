@@ -1140,6 +1140,21 @@ pub struct DxgkArgQueryConnectionChange {
 const _: () = assert!(size_of::<DxgkArgQueryConnectionChange>() == 24);
 const _: () = assert!(offset_of!(DxgkArgQueryConnectionChange, connection_change) == 0);
 
+/// WDDM `DXGK_PRE_START_INFO` (slot 126, `DxgkDdiExchangePreStartInfo`).
+///
+/// Layout: union {struct {UINT ReservedIn}; UINT Input} @0,
+///         union {struct {UINT SupportPreserveBootDisplay:1, IsUEFIFrameBufferCpuAccessibleDuringStartup:1, ReservedOut:30}; UINT Output} @4.
+/// Total: 8 bytes (two u32s).
+#[repr(C)]
+pub struct DxgkPreStartInfo {
+    pub input: u32,
+    pub output: u32,
+}
+
+const _: () = assert!(size_of::<DxgkPreStartInfo>() == 8);
+const _: () = assert!(offset_of!(DxgkPreStartInfo, input) == 0);
+const _: () = assert!(offset_of!(DxgkPreStartInfo, output) == 4);
+
 /// WDDM `DXGK_SET_TIMING_FLAGS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
 ///
 /// Layout: union {struct {UINT Reserved}; UINT Value} = 4 bytes.
@@ -2397,7 +2412,7 @@ pub struct DriverInitializationData {
     >,
     /// `+0x3d8` (slot 123): `DxgkDdiSetTargetAdjustedColorimetry`
     pub dxgk_ddi_set_target_adjusted_colorimetry:
-        Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, u32) -> NtStatusRaw>,
     /// `+0x3e0` (slot 124): `DxgkDdiDisplayDetectControl`
     pub dxgk_ddi_display_detect_control:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDisplayDetectControl) -> NtStatusRaw>,
@@ -2406,7 +2421,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryConnectionChange) -> NtStatusRaw>,
     /// `+0x3f0` (slot 126): `DxgkDdiExchangePreStartInfo`
     pub dxgk_ddi_exchange_pre_start_info:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkPreStartInfo) -> NtStatusRaw>,
     /// `+0x3f8..+0x478`: Remaining WDDM 2.2??????????????????2.4 slots (17 slots)
     pub _reserved_3f8_480: [Pvoid; 17],
     /// `+0x480` (slot 144): `DxgkDdiSignalMonitoredFence` (WDK `dispmprt.h`, non-paged)
@@ -6923,7 +6938,7 @@ unsafe extern "system" fn dxgk_ddi_set_target_analog_copy_protection(
 unsafe extern "system" fn dxgk_ddi_set_target_adjusted_colorimetry(
     _adapter: Pvoid,
     _target_id: u32,
-    _adjusted_colorimetry: Pvoid,
+    _adjusted_colorimetry: u32,
 ) -> NtStatusRaw {
     NtStatus::SUCCESS.raw()
 }
@@ -6968,8 +6983,23 @@ unsafe extern "system" fn dxgk_ddi_query_connection_change(
 
 unsafe extern "system" fn dxgk_ddi_exchange_pre_start_info(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkPreStartInfo,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        let info = &mut *args;
+        klog::record(
+            b"ExchangePreStartInfo",
+            info.input as u64,
+            info.output as u64,
+            0,
+            0,
+        );
+        // Zero output fields (no boot display support, no UEFI framebuffer access)
+        info.output = 0;
+    }
     NtStatus::SUCCESS.raw()
 }
 
