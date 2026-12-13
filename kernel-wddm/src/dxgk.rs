@@ -1202,6 +1202,37 @@ const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, detect_type) == 4)
 const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, non_destructive_only) == 8);
 const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, reserved) == 12);
 
+/// WDDM `DXGK_CONNECTION_CHANGE` (slot 125, `DxgkDdiQueryConnectionChange`).
+///
+/// Layout: {ConnectionChangeId u64@0, bitfield(TargetId:24, ConnectionStatus:4, Reserved:4) u32@8,
+///          union(BaseTargetType u32, NewTargetId u32)@12, pad u32@20} = 24 bytes.
+#[repr(C)]
+pub struct DxgkConnectionChange {
+    pub connection_change_id: u64,
+    pub target_id: u32, // bitfield: TargetId:24, ConnectionStatus:4, Reserved:4
+    pub base_target_type: u32, // union member
+    pub new_target_id: u32, // union member
+    pub _pad: u32,
+}
+
+const _: () = assert!(size_of::<DxgkConnectionChange>() == 24);
+const _: () = assert!(offset_of!(DxgkConnectionChange, connection_change_id) == 0);
+const _: () = assert!(offset_of!(DxgkConnectionChange, target_id) == 8);
+const _: () = assert!(offset_of!(DxgkConnectionChange, base_target_type) == 12);
+const _: () = assert!(offset_of!(DxgkConnectionChange, new_target_id) == 16);
+const _: () = assert!(offset_of!(DxgkConnectionChange, _pad) == 20);
+
+/// WDDM `DXGKARG_QUERYCONNECTIONCHANGE` (slot 125, `DxgkDdiQueryConnectionChange`).
+///
+/// Layout: {ConnectionChange DxgkConnectionChange} = 24 bytes.
+#[repr(C)]
+pub struct DxgkArgQueryConnectionChange {
+    pub connection_change: DxgkConnectionChange,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryConnectionChange>() == 24);
+const _: () = assert!(offset_of!(DxgkArgQueryConnectionChange, connection_change) == 0);
+
 /// WDDM `DXGKARG_PATCH` (slot 25, `DxgkDdiPatch`).
 ///
 /// Layout (x64, 120 bytes):
@@ -2451,7 +2482,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDisplayDetectControl) -> NtStatusRaw>,
     /// `+0x3e8` (slot 125): `DxgkDdiQueryConnectionChange`
     pub dxgk_ddi_query_connection_change:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryConnectionChange) -> NtStatusRaw>,
     /// `+0x3f0` (slot 126): `DxgkDdiExchangePreStartInfo`
     pub dxgk_ddi_exchange_pre_start_info:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -9369,11 +9400,19 @@ unsafe extern "system" fn dxgk_ddi_display_detect_control(
 
 unsafe extern "system" fn dxgk_ddi_query_connection_change(
     _adapter: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgQueryConnectionChange,
 ) -> NtStatusRaw {
     if !args.is_null() {
-        let out = unsafe { core::slice::from_raw_parts_mut(args.cast::<u8>(), 24) };
-        out.fill(0);
+        unsafe {
+            let arg = &mut *args;
+            // Zero out the connection change struct (no pending connection changes)
+            arg.connection_change.connection_change_id = 0;
+            arg.connection_change.target_id = 0;
+            arg.connection_change.base_target_type = 0;
+            arg.connection_change.new_target_id = 0;
+            arg.connection_change._pad = 0;
+            klog::record(b"QueryConnChange", 0, 0, 0, 0);
+        }
     }
     NtStatus::SUCCESS.raw()
 }
