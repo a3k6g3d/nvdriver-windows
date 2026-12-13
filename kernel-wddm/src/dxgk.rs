@@ -1092,6 +1092,45 @@ const _: () =
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_virtual_address) == 96);
 const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_umd_private_data_size) == 104);
 
+/// WDDM `DXGKARG_COLLECTDBGINFO_EXT` (slot 35 extension, `DxgkDdiCollectDbgInfo`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3571-3581.
+/// Total size: 32 bytes.
+#[repr(C)]
+pub struct DxgkArgCollectDbgInfoExt {
+    pub bucketing_key: u32,
+    pub current_dma_buffer_offset: u32,
+    pub reserved2: u32,
+    pub reserved3: u32,
+    pub reserved4: u32,
+    pub reserved5: u32,
+    pub reserved6: u32,
+    pub reserved7: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgCollectDbgInfoExt>() == 32);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfoExt, bucketing_key) == 0);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfoExt, current_dma_buffer_offset) == 4);
+
+/// WDDM `DXGKARG_COLLECTDBGINFO` (slot 35, `DxgkDdiCollectDbgInfo`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3583-3589.
+/// Total size: 32 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgCollectDbgInfo {
+    pub reason: u32,
+    _pad0: u32,
+    pub p_buffer: *mut c_void,
+    pub buffer_size: usize,
+    pub p_extension: *mut DxgkArgCollectDbgInfoExt,
+}
+
+const _: () = assert!(size_of::<DxgkArgCollectDbgInfo>() == 32);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, reason) == 0);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, p_buffer) == 8);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, buffer_size) == 16);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, p_extension) == 24);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1805,7 +1844,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_escape:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgEscape) -> NtStatusRaw>,
     /// `+0x118` (slot 35): `DxgkDdiCollectDbgInfo`
-    pub dxgk_ddi_collect_dbg_info: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_collect_dbg_info:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCollectDbgInfo) -> NtStatusRaw>,
     /// `+0x120` (slot 36): `DxgkDdiQueryCurrentFence` (WDK `dispmprt.h`)
     pub dxgk_ddi_query_current_fence:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryCurrentFence) -> NtStatusRaw>,
@@ -8529,23 +8569,10 @@ unsafe extern "system" fn dxgk_ddi_set_pointer_shape(
     NtStatus::SUCCESS.raw()
 }
 
-// WDK 10.0.28000.0 d3dkmddi.h:5962, DXGKARG_COLLECTDBGINFO.
-#[repr(C)]
-struct CollectDebugInfo {
-    reason: u32,
-    buffer: Pvoid,
-    capacity: usize,
-    extension: Pvoid,
-}
-
-const _: () = {
-    assert!(offset_of!(CollectDebugInfo, buffer) == 8);
-    assert!(offset_of!(CollectDebugInfo, capacity) == 16);
-    assert!(offset_of!(CollectDebugInfo, extension) == 24);
-    assert!(core::mem::size_of::<CollectDebugInfo>() == 32);
-};
-
-unsafe extern "system" fn dxgk_ddi_collect_dbg_info(adapter: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_collect_dbg_info(
+    adapter: Pvoid,
+    args: *const DxgkArgCollectDbgInfo,
+) -> NtStatusRaw {
     if adapter.is_null() || args.is_null() {
         return NtStatus::UNSUCCESSFUL.raw();
     }
@@ -8555,11 +8582,11 @@ unsafe extern "system" fn dxgk_ddi_collect_dbg_info(adapter: Pvoid, args: Pvoid)
     nv_win_core::rmapi::recovery::begin_diagnostic_collection(ticks as u64);
     // SAFETY: Dxgkrnl provides DXGKARG_COLLECTDBGINFO and owns the
     // writable output. Leave its size and optional extension alone.
-    let request = unsafe { &*args.cast::<CollectDebugInfo>() };
-    if !request.buffer.is_null() {
-        if let Some(header) = nv_win_core::rmapi::recovery::diagnostic_header(request.capacity) {
+    let request = unsafe { &*args };
+    if !request.p_buffer.is_null() {
+        if let Some(header) = nv_win_core::rmapi::recovery::diagnostic_header(request.buffer_size) {
             unsafe {
-                request.buffer.cast::<[u8; 28]>().write(header);
+                request.p_buffer.cast::<[u8; 28]>().write(header);
             }
         }
     }
