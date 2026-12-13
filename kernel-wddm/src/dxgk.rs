@@ -898,6 +898,27 @@ const _: () = assert!(offset_of!(DxgkArgResetEngine, node_ordinal) == 0);
 const _: () = assert!(offset_of!(DxgkArgResetEngine, engine_ordinal) == 4);
 const _: () = assert!(offset_of!(DxgkArgResetEngine, last_aborted_fence_id) == 8);
 
+/// WDDM `DXGKARG_QUERYDEPENDENTENGINEGROUP` (12 bytes): the node and engine
+/// whose dependent node ordinal mask is requested, and the mask the miniport
+/// fills in (a bit set for each node the engine depends on).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgQueryDependentEngineGroup {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub dependent_node_ordinal_mask: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryDependentEngineGroup>() == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, engine_ordinal) == 4);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgQueryDependentEngineGroup,
+        dependent_node_ordinal_mask
+    ) == 8
+);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1634,8 +1655,9 @@ pub struct DriverInitializationData {
     /// `+0x238` (slot 71): `DxgkDdiSetPowerComponentFState`
     pub _reserved_238: Pvoid,
     /// `+0x240` (slot 72): `DxgkDdiQueryDependentEngineGroup`
-    pub dxgk_ddi_query_dependent_engine_group:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_query_dependent_engine_group: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryDependentEngineGroup) -> NtStatusRaw,
+    >,
     /// `+0x248` (slot 73): `DxgkDdiQueryEngineStatus`
     pub dxgk_ddi_query_engine_status:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
@@ -3431,13 +3453,14 @@ unsafe extern "system" fn dxgk_ddi_set_power_state(
 unsafe extern "system" fn dxgk_ddi_reset_device(_miniport_device_context: Pvoid) {}
 unsafe extern "system" fn dxgk_ddi_query_dependent_engine_group(
     _miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    p_args: *mut DxgkArgQueryDependentEngineGroup,
 ) -> NtStatusRaw {
     if !p_args.is_null() {
-        // DXGKARG_QUERYDEPENDENTENGINEGROUP: +0x00 NodeOrdinal, +0x04 EngineOrdinal, +0x08 DependentNodeOrdinalMask
-        let w = p_args.cast::<u32>();
-        let node = unsafe { *w.add(0) };
-        unsafe { *w.add(2) = 1u32.checked_shl(node).unwrap_or(0) };
+        let args = unsafe { &mut *p_args };
+        // The miniport reports which nodes the requested engine depends on.
+        // Our single-node topology means the engine only depends on its own
+        // node, so set that node's bit in the mask.
+        args.dependent_node_ordinal_mask = 1u32.checked_shl(args.node_ordinal).unwrap_or(0);
     }
     NtStatus::SUCCESS.raw()
 }
