@@ -953,6 +953,37 @@ const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, vid_pn_source_
 const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, overlay_info) == 8);
 const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, h_overlay) == 80);
 
+/// WDDM `DXGKARG_RENDERGDI` (72 bytes): arg for slot 89.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgRenderGdi {
+    pub p_command: *const core::ffi::c_void,
+    pub command_length: u32,
+    pub _pad0: u32,
+    pub p_dma_buffer: *mut core::ffi::c_void,
+    pub dma_buffer_gpu_virtual_address: u64,
+    pub dma_size: u32,
+    pub _pad1: u32,
+    pub p_dma_buffer_private_data: *mut core::ffi::c_void,
+    pub dma_buffer_private_data_size: u32,
+    pub _pad2: u32,
+    pub p_allocation_list: *mut core::ffi::c_void,
+    pub allocation_list_size: u32,
+    pub multipass_offset: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgRenderGdi>() == 72);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_command) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, command_length) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_dma_buffer) == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_buffer_gpu_virtual_address) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_size) == 32);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_dma_buffer_private_data) == 40);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_buffer_private_data_size) == 48);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_allocation_list) == 56);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, allocation_list_size) == 64);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, multipass_offset) == 68);
 /// WDDM `D3DKMDT_HMONITORSOURCEMODESET` — an opaque handle for the OS-owned
 /// monitor source mode set (a `DECLARE_HANDLE`: pointer-sized).
 pub type DxgkHMonitorSourceModeSet = *mut core::ffi::c_void;
@@ -2919,10 +2950,12 @@ pub struct DriverInitializationData {
     /// `+0x2b8` (slot 87): `DxgkDdiCalibrateGpuClock` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_calibrate_gpu_clock:
         Option<unsafe extern "system" fn(Pvoid, u32, u32, *mut DxgkGpuClockData) -> NtStatusRaw>,
-    /// `+0x2c0..+0x2c8`: `FormatHistoryBuffer`, `RenderGdi` (2 slots)
+    /// `+0x2c0` (slot 88): `DxgkDdiFormatHistoryBuffer`
     pub dxgk_ddi_format_history_buffer:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    pub _reserved_2c8: Pvoid,
+    /// `+0x2c8` (slot 89): `DxgkDdiRenderGdi`
+    pub dxgk_ddi_render_gdi:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgRenderGdi) -> NtStatusRaw>,
     /// `+0x2d0` (slot 90): `DxgkDdiSubmitCommandVirtual` (non-paged)
     pub dxgk_ddi_submit_command_virtual:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgSubmitCommandVirtual) -> NtStatusRaw>,
@@ -3179,6 +3212,7 @@ const _: () = {
     );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_calibrate_gpu_clock) == 0x2b8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_format_history_buffer) == 0x2c0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_render_gdi) == 0x2c8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_submit_command_virtual) == 0x2d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_root_page_table) == 0x2d8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_root_page_table_size) == 0x2e0);
@@ -3443,6 +3477,7 @@ impl DriverInitializationData {
             table.dxgk_ddi_check_multi_plane_overlay_support =
                 Some(dxgk_ddi_check_multi_plane_overlay_support);
             table.dxgk_ddi_calibrate_gpu_clock = Some(dxgk_ddi_calibrate_gpu_clock);
+            table.dxgk_ddi_render_gdi = Some(dxgk_ddi_render_gdi);
             table.dxgk_ddi_submit_command_virtual = Some(dxgk_ddi_submit_command_virtual);
             table.dxgk_ddi_set_root_page_table = Some(dxgk_ddi_set_root_page_table);
             table.dxgk_ddi_get_root_page_table_size = Some(dxgk_ddi_get_root_page_table_size);
@@ -10348,6 +10383,24 @@ unsafe extern "system" fn dxgk_ddi_collect_diagnostic_info(
     _physical_device: Pvoid,
     _args: Pvoid,
 ) -> NtStatusRaw {
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_render_gdi(
+    _adapter: Pvoid,
+    args: *const DxgkArgRenderGdi,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"RNDG",
+        a.p_command as u64,
+        a.command_length as u64,
+        a.p_dma_buffer as u64,
+        a.dma_size as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
