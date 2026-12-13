@@ -1013,6 +1013,37 @@ const _: () = assert!(offset_of!(DxgkArgCommitVidPn, affected_vid_pn_source_id) 
 const _: () = assert!(offset_of!(DxgkArgCommitVidPn, h_primary_allocation) == 0x10);
 const _: () = assert!(offset_of!(DxgkArgCommitVidPn, monitor_connectivity_checks) == 0x18);
 
+/// WDDM `DXGK_ENUM_PIVOT` (`d3dkmddi.h` L782-786): `VidPnSourceId`,
+/// `VidPnTargetId`.
+#[repr(C)]
+pub struct DxgkEnumPivot {
+    pub vid_pn_source_id: u32,
+    pub vid_pn_target_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkEnumPivot>() == 8);
+
+/// WDDM `DXGKARG_ENUMVIDPNCOFUNCMODALITY` (`d3dkmddi.h` L788-793):
+/// `hConstrainingVidPn`, `EnumPivotType`, `EnumPivot`.
+#[repr(C)]
+pub struct DxgkArgEnumVidPnCofuncModality {
+    pub h_constraining_vid_pn: DxgkHVIDPN,
+    pub enum_pivot_type: u32,
+    pub enum_pivot: DxgkEnumPivot,
+}
+
+const _: () = assert!(size_of::<DxgkArgEnumVidPnCofuncModality>() == 24);
+const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot_type) == 8);
+const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot) == 0xc);
+
+/// `D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE` (`d3dkmdt.h` L1303-1312).
+const EPT_UNINITIALIZED: u32 = 0;
+const EPT_VIDPN_SOURCE: u32 = 1;
+const EPT_VIDPN_TARGET: u32 = 2;
+const EPT_SCALING: u32 = 3;
+const EPT_ROTATION: u32 = 4;
+const EPT_NO_PIVOT: u32 = 5;
+
 /// WDDM `DXGKARG_CREATEPROCESS` (`+0x00`: `hDxgkProcess`, `+0x08`: `hKmdProcess` out, `+0x10`: `Flags`).
 #[repr(C)]
 pub struct DxgkArgCreateProcess {
@@ -3248,15 +3279,102 @@ unsafe extern "system" fn dxgk_ddi_enum_vid_pn_cofunc_modality(
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
-    // Modality constraints follow from the decoded preferred mode; the full
-    // VidPn-interface walk (DxgkCbQueryVidPnInterface) is a later step.
-    let pref = ctx.display.preferred_mode();
+    let arg = unsafe { &*(args.cast::<DxgkArgEnumVidPnCofuncModality>()) };
+
+    // A source pivot pins the enumeration: the pivot's mode set must not
+    // change, so there is nothing to make cofunctional for this source.
+    if arg.enum_pivot_type == EPT_VIDPN_SOURCE {
+        klog::record(
+            b"Cofunc",
+            arg.enum_pivot.vid_pn_source_id as u64,
+            arg.enum_pivot_type as u64,
+            0,
+            0,
+        );
+        return NtStatus::SUCCESS.raw();
+    }
+
+    // Examine the constraining VidPN's source mode set and report how many of
+    // its modes the display engine can actually drive. Best-effort: a missing
+    // callback or a failing query never fails the DDI (the single-source
+    // topology is trivially cofunctional, so the OS keeps its mode list).
+    let mut total = 0u64;
+    let mut supported = 0u64;
+    let hvid_pn = arg.h_constraining_vid_pn;
+    if let (Some(query), false) = (
+        ctx.dxgk_interface.dxgk_cb_query_vid_pn_interface,
+        hvid_pn.is_null(),
+    ) {
+        let mut vid_pn_iface: *const DxgkVidPnInterface = core::ptr::null();
+        if unsafe { query(hvid_pn, VIDPN_INTERFACE_V2, &mut vid_pn_iface) } == 0
+            && !vid_pn_iface.is_null()
+        {
+            let vid_pn_iface = unsafe { &*vid_pn_iface };
+            if let Some(acquire) = vid_pn_iface.pfn_acquire_source_mode_set {
+                let mut hset: DxgkHVidPnSourceModeSet = core::ptr::null_mut();
+                let mut sms_iface: *const DxgkVidPnSourceModeSetInterface = core::ptr::null();
+                if unsafe {
+                    acquire(
+                        hvid_pn,
+                        arg.enum_pivot.vid_pn_source_id,
+                        &mut hset,
+                        &mut sms_iface,
+                    )
+                } == 0
+                    && !hset.is_null()
+                    && !sms_iface.is_null()
+                {
+                    let sms_iface = unsafe { &*sms_iface };
+                    if let (Some(first), Some(next), Some(release)) = (
+                        sms_iface.pfn_acquire_first_mode_info,
+                        sms_iface.pfn_acquire_next_mode_info,
+                        sms_iface.pfn_release_mode_info,
+                    ) {
+                        let mut cur: *const DxgkVidPnSourceMode = core::ptr::null();
+                        if unsafe { first(hset, &mut cur) } == 0 && !cur.is_null() {
+                            let mut cursor = cur;
+                            loop {
+                                let m = unsafe { &*cursor };
+                                total += 1;
+                                if m.r#type == RMT_GRAPHICS {
+                                    let cx = m.graphics.prim_surf_size.cx;
+                                    let cy = m.graphics.prim_surf_size.cy;
+                                    if cx != 0
+                                        && cy != 0
+                                        && DisplayEngine::is_mode_supported(DisplayMode {
+                                            width: cx,
+                                            height: cy,
+                                            refresh_hz: 60,
+                                            bits_per_pixel: 32,
+                                        })
+                                    {
+                                        supported += 1;
+                                    }
+                                }
+                                let mut nxt: *const DxgkVidPnSourceMode = core::ptr::null();
+                                if unsafe { next(hset, cursor, &mut nxt) } != 0
+                                    || nxt.is_null()
+                                    || total >= 16
+                                {
+                                    break;
+                                }
+                                cursor = nxt;
+                            }
+                            unsafe {
+                                release(hset, cur);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     klog::record(
         b"Cofunc",
-        pref.width as u64 | (pref.height as u64) << 32,
-        pref.refresh_hz as u64,
-        0,
-        0,
+        arg.enum_pivot.vid_pn_source_id as u64,
+        arg.enum_pivot_type as u64,
+        total,
+        supported,
     );
     NtStatus::SUCCESS.raw()
 }
