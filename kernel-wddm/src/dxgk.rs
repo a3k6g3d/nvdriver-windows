@@ -2171,7 +2171,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPreemptCommand) -> NtStatusRaw>,
     /// `+0x0e0` (slot 28): `DxgkDdiBuildPagingBuffer`
     pub dxgk_ddi_build_paging_buffer:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgBuildPagingBuffer) -> NtStatusRaw>,
     /// `+0x0e8` (slot 29): `DxgkDdiSetPalette`
     pub dxgk_ddi_set_palette:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPalette) -> NtStatusRaw>,
@@ -6953,7 +6953,7 @@ unsafe fn build_dma_with<R>(
 
 unsafe extern "system" fn dxgk_ddi_build_paging_buffer(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgBuildPagingBuffer,
 ) -> NtStatusRaw {
     use crate::sync::DispatchMutex;
     use paging::manager::{outer, Route};
