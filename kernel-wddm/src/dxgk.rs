@@ -1413,7 +1413,8 @@ pub struct DriverInitializationData {
         unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceVisibility) -> NtStatusRaw,
     >,
     /// `+0x150` (slot 42): `DxgkDdiCommitVidPn`
-    pub dxgk_ddi_commit_vid_pn: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_commit_vid_pn:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCommitVidPn) -> NtStatusRaw>,
     /// `+0x158` (slot 43): `DxgkDdiUpdateActiveVidPnPresentPath`
     pub dxgk_ddi_update_active_vid_pn_present_path:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkVidPnPresentPathHeader) -> NtStatusRaw>,
@@ -3058,14 +3059,14 @@ unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_visibility(
 
 unsafe extern "system" fn dxgk_ddi_commit_vid_pn(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgCommitVidPn,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
     let _gsp_guard = GspLockGuard::acquire(&ctx.gsp_lock);
-    let arg = unsafe { &*(args.cast::<DxgkArgCommitVidPn>()) };
+    let arg = unsafe { &*args };
     // Wave 17 Part D: honour the VidPN dxgkrnl actually asks for. The source
     // id comes from the argument (not a hardcoded 0) and the resolution is
     // read back from the functional VidPN's source mode set when dxgkrnl
