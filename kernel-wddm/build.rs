@@ -129,6 +129,11 @@ fn main() {
         "/OPT:REF",
         "/OPT:ICF",
         "/MERGE:.edata=.rdata",
+        // LNK4216: the cdylib's no_mangle DriverEntry symbol lands in the export
+        // table, so the linker warns that the entry point is also exported. A
+        // kernel driver is loaded via AddressOfEntryPoint, never the export
+        // table, so the export is harmless and the warning is noise.
+        "/IGNORE:4216",
     ] {
         println!("cargo:rustc-cdylib-link-arg={arg}");
     }
