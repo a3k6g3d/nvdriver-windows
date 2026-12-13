@@ -1350,6 +1350,60 @@ pub struct DxgkArgStopCapture {
 const _: () = assert!(size_of::<DxgkArgStopCapture>() == 8);
 const _: () = assert!(offset_of!(DxgkArgStopCapture, h_allocation) == 0);
 
+/// WDDM `DXGKARG_SWITCHTOHWCONTEXTLIST` (slot 115, `DxgkDdiSwitchToHwContextList`).
+///
+/// Layout: {hHwContextFirst HANDLE@0, hHwContextSecond HANDLE@8, NodeOrdinal UINT@16, EngineOrdinal UINT@20}.
+/// Total: 24 bytes.
+#[repr(C)]
+pub struct DxgkArgSwitchToHwContextList {
+    pub h_hw_context_first: *mut c_void,
+    pub h_hw_context_second: *mut c_void,
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSwitchToHwContextList>() == 24);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, h_hw_context_first) == 0);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, h_hw_context_second) == 8);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, node_ordinal) == 16);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, engine_ordinal) == 20);
+
+/// WDDM `DXGKARG_CREATEPERIODICFRAMENOTIFICATION` (slot 117, `DxgkDdiCreatePeriodicFrameNotification`).
+///
+/// Layout: {hAdapter HANDLE@0, VidPnTargetId u32@8, Time u64@16, NotificationID u32@24, hNotification HANDLE@32}.
+/// Total: 40 bytes.
+#[repr(C)]
+pub struct DxgkArgCreatePeriodicFrameNotification {
+    pub h_adapter: *mut c_void,
+    pub vid_pn_target_id: u32,
+    pub _pad0: u32,
+    pub time: u64,
+    pub notification_id: u32,
+    pub _pad1: u32,
+    pub h_notification: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgCreatePeriodicFrameNotification>() == 40);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, h_adapter) == 0);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, vid_pn_target_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, time) == 16);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, notification_id) == 24);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, h_notification) == 32);
+
+/// WDDM `DXGKARG_DESTROYPERIODICFRAMENOTIFICATION` (slot 118, `DxgkDdiDestroyPeriodicFrameNotification`).
+///
+/// Layout: {hNotification HANDLE@0, hAdapter HANDLE@8}.
+/// Total: 16 bytes.
+#[repr(C)]
+pub struct DxgkArgDestroyPeriodicFrameNotification {
+    pub h_notification: *mut c_void,
+    pub h_adapter: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgDestroyPeriodicFrameNotification>() == 16);
+const _: () = assert!(offset_of!(DxgkArgDestroyPeriodicFrameNotification, h_notification) == 0);
+const _: () = assert!(offset_of!(DxgkArgDestroyPeriodicFrameNotification, h_adapter) == 8);
+
 /// WDDM `DXGK_DISPLAY_INFORMATION` (slot 75, `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`).
 ///
 /// Layout: Width u32@0, Height u32@4, Pitch u32@8, ColorFormat u32@12,
@@ -2834,14 +2888,25 @@ pub struct DriverInitializationData {
         unsafe extern "system" fn(Pvoid, *const DxgkArgSubmitCommandToHwQueue) -> NtStatusRaw,
     >,
     /// `+0x398` (slot 115): `DxgkDdiSwitchToHwContextList`
-    pub _reserved_398: Pvoid,
+    pub dxgk_ddi_switch_to_hw_context_list: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSwitchToHwContextList) -> NtStatusRaw,
+    >,
     /// `+0x3a0` (slot 116): `DxgkDdiResetHwEngine` (WDK `dispmprt.h`)
     pub dxgk_ddi_reset_hw_engine: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x3a8..+0x3b0`: `CreatePeriodicFrameNotification`, `DestroyPeriodicFrameNotification` (2 slots)
-    pub dxgk_ddi_create_periodic_frame_notification:
-        Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
-    pub dxgk_ddi_destroy_periodic_frame_notification:
-        Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
+    /// `+0x3a8` (slot 117): `DxgkDdiCreatePeriodicFrameNotification`
+    pub dxgk_ddi_create_periodic_frame_notification: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgCreatePeriodicFrameNotification,
+        ) -> NtStatusRaw,
+    >,
+    /// `+0x3b0` (slot 118): `DxgkDdiDestroyPeriodicFrameNotification`
+    pub dxgk_ddi_destroy_periodic_frame_notification: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgDestroyPeriodicFrameNotification,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x3b8` (slot 119): `DxgkDdiSetTimingsFromVidPn` (mandatory in WDDM 2.2+)
     pub dxgk_ddi_set_timings_from_vid_pn:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTimingsFromVidPn) -> NtStatusRaw>,
@@ -3059,6 +3124,19 @@ const _: () = {
         ) == 0x390
     );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_reset_hw_engine) == 0x3a0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_switch_to_hw_context_list) == 0x398);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_create_periodic_frame_notification
+        ) == 0x3a8
+    );
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_destroy_periodic_frame_notification
+        ) == 0x3b0
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_timings_from_vid_pn) == 0x3b8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_target_gamma) == 0x3c0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_target_content_type) == 0x3c8);
@@ -3275,7 +3353,12 @@ impl DriverInitializationData {
             table.dxgk_ddi_create_hw_queue = Some(dxgk_ddi_create_hw_queue);
             table.dxgk_ddi_destroy_hw_queue = Some(dxgk_ddi_destroy_hw_queue);
             table.dxgk_ddi_submit_command_to_hw_queue = Some(dxgk_ddi_submit_command_to_hw_queue);
+            table.dxgk_ddi_switch_to_hw_context_list = Some(dxgk_ddi_switch_to_hw_context_list);
             table.dxgk_ddi_reset_hw_engine = Some(dxgk_ddi_reset_hw_engine);
+            table.dxgk_ddi_create_periodic_frame_notification =
+                Some(dxgk_ddi_create_periodic_frame_notification);
+            table.dxgk_ddi_destroy_periodic_frame_notification =
+                Some(dxgk_ddi_destroy_periodic_frame_notification);
             table.dxgk_ddi_set_timings_from_vid_pn = Some(dxgk_ddi_set_timings_from_vid_pn);
             table.dxgk_ddi_set_target_gamma = Some(dxgk_ddi_set_target_gamma);
             table.dxgk_ddi_set_target_content_type = Some(dxgk_ddi_set_target_content_type);
@@ -10048,6 +10131,24 @@ unsafe extern "system" fn dxgk_ddi_set_video_protected_region(
     NtStatus::NOT_SUPPORTED.raw()
 }
 
+unsafe extern "system" fn dxgk_ddi_switch_to_hw_context_list(
+    _adapter: Pvoid,
+    args: *const DxgkArgSwitchToHwContextList,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"SWTC",
+        a.h_hw_context_first as u64,
+        a.h_hw_context_second as u64,
+        a.node_ordinal as u64,
+        a.engine_ordinal as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
 unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support3(
     _adapter: Pvoid,
     args: Pvoid,
@@ -10066,13 +10167,33 @@ unsafe extern "system" fn dxgk_ddi_post_multi_plane_overlay_present(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_create_periodic_frame_notification(_args: Pvoid) -> NtStatusRaw {
-    NtStatus::NOT_SUPPORTED.raw()
+unsafe extern "system" fn dxgk_ddi_create_periodic_frame_notification(
+    _adapter: Pvoid,
+    args: *const DxgkArgCreatePeriodicFrameNotification,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"CPFN",
+        a.h_adapter as u64,
+        a.vid_pn_target_id as u64,
+        a.time,
+        a.notification_id as u64,
+    );
+    NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_destroy_periodic_frame_notification(
-    _args: Pvoid,
+    _adapter: Pvoid,
+    args: *const DxgkArgDestroyPeriodicFrameNotification,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(b"DPFN", a.h_notification as u64, a.h_adapter as u64, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
