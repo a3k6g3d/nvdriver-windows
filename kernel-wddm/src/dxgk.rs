@@ -1190,6 +1190,74 @@ pub union DxgkArgSystemDisplayEnableFlags {
 
 const _: () = assert!(size_of::<DxgkArgSystemDisplayEnableFlags>() == 4);
 
+/// WDDM `DXGK_OVERLAYINFO` (slots 55-57, `DxgkDdiUpdateOverlay`/`FlipOverlay`/`DestroyOverlay`).
+///
+/// Layout: h_allocation *mut c_void@0, physical_address i64@8, segment_id u32@16,
+///         dst_rect DxgkRect@20, src_rect DxgkRect@36, _pad0 u32@52,
+///         p_private_driver_data *mut c_void@56, private_driver_data_size u32@64, _pad1 u32@68.
+/// Total: 72 bytes.
+#[repr(C)]
+pub struct DxgkOverlayInfo {
+    pub h_allocation: *mut c_void,
+    pub physical_address: i64,
+    pub segment_id: u32,
+    pub dst_rect: DxgkRect,
+    pub src_rect: DxgkRect,
+    pub _pad0: u32,
+    pub p_private_driver_data: *mut c_void,
+    pub private_driver_data_size: u32,
+    pub _pad1: u32,
+}
+
+const _: () = assert!(size_of::<DxgkOverlayInfo>() == 72);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, h_allocation) == 0);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, physical_address) == 8);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, segment_id) == 16);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, dst_rect) == 20);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, src_rect) == 36);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, _pad0) == 52);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, p_private_driver_data) == 56);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, private_driver_data_size) == 64);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, _pad1) == 68);
+
+/// WDDM `DXGKARG_UPDATEOVERLAY` (slot 55, `DxgkDdiUpdateOverlay`).
+///
+/// Layout: overlay_info DxgkOverlayInfo@0.
+/// Total: 72 bytes.
+#[repr(C)]
+pub struct DxgkArgUpdateOverlay {
+    pub overlay_info: DxgkOverlayInfo,
+}
+
+const _: () = assert!(size_of::<DxgkArgUpdateOverlay>() == 72);
+const _: () = assert!(offset_of!(DxgkArgUpdateOverlay, overlay_info) == 0);
+
+/// WDDM `DXGKARG_FLIPOVERLAY` (slot 56, `DxgkDdiFlipOverlay`).
+///
+/// Layout: h_source *mut c_void@0, src_physical_address i64@8, src_segment_id u32@16,
+///         _pad0 u32@20, p_private_driver_data *mut c_void@24,
+///         private_driver_data_size u32@32, _pad1 u32@36.
+/// Total: 40 bytes.
+#[repr(C)]
+pub struct DxgkArgFlipOverlay {
+    pub h_source: *mut c_void,
+    pub src_physical_address: i64,
+    pub src_segment_id: u32,
+    pub _pad0: u32,
+    pub p_private_driver_data: *mut c_void,
+    pub private_driver_data_size: u32,
+    pub _pad1: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgFlipOverlay>() == 40);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, h_source) == 0);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, src_physical_address) == 8);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, src_segment_id) == 16);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, _pad0) == 20);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, p_private_driver_data) == 24);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, private_driver_data_size) == 32);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, _pad1) == 36);
+
 /// WDDM `DXGK_GPUCLOCKDATA_FLAGS` (slot 87, `DxgkDdiCalibrateGpuClock`).
 ///
 /// Layout: union {struct {UINT ContextManagementProcessor:1, Reserved:31}; UINT Value} = 4 bytes.
@@ -2345,8 +2413,14 @@ pub struct DriverInitializationData {
     /// `+0x1b0` (slot 54): `DxgkDdiPresent`
     pub dxgk_ddi_present:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgPresent) -> NtStatusRaw>,
-    /// `+0x1b8..+0x1c8`: `UpdateOverlay`, `FlipOverlay`, `DestroyOverlay` (3 slots)
-    pub _reserved_1b8_1d0: [Pvoid; 3],
+    /// `+0x1b8` (slot 55): `DxgkDdiUpdateOverlay`
+    pub dxgk_ddi_update_overlay:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgUpdateOverlay) -> NtStatusRaw>,
+    /// `+0x1c0` (slot 56): `DxgkDdiFlipOverlay`
+    pub dxgk_ddi_flip_overlay:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgFlipOverlay) -> NtStatusRaw>,
+    /// `+0x1c8` (slot 57): `DxgkDdiDestroyOverlay`
+    pub dxgk_ddi_destroy_overlay: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x1d0` (slot 58): `DxgkDdiCreateContext`
     pub dxgk_ddi_create_context:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateContext) -> NtStatusRaw>,
@@ -2587,6 +2661,9 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_close_allocation) == 0x1a0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_render) == 0x1a8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_present) == 0x1b0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_update_overlay) == 0x1b8);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_flip_overlay) == 0x1c0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_overlay) == 0x1c8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_context) == 0x1d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_context) == 0x1d8);
     assert!(
@@ -2753,6 +2830,9 @@ impl DriverInitializationData {
                 Some(dxgk_ddi_stop_device_and_release_post_display_ownership);
             table.dxgk_ddi_system_display_enable = Some(dxgk_ddi_system_display_enable);
             table.dxgk_ddi_system_display_write = Some(dxgk_ddi_system_display_write);
+            table.dxgk_ddi_update_overlay = Some(dxgk_ddi_update_overlay);
+            table.dxgk_ddi_flip_overlay = Some(dxgk_ddi_flip_overlay);
+            table.dxgk_ddi_destroy_overlay = Some(dxgk_ddi_destroy_overlay);
             table.dxgk_ddi_cancel_command = Some(dxgk_ddi_cancel_command);
             table.dxgk_ddi_notify_surprise_removal = Some(dxgk_ddi_notify_surprise_removal);
             table.dxgk_ddi_get_node_metadata = Some(dxgk_ddi_get_node_metadata);
@@ -6778,6 +6858,27 @@ unsafe extern "system" fn dxgk_ddi_system_display_enable(
     _color_format: *mut u32,
 ) -> NtStatusRaw {
     klog::record(b"SysDispEn", u64::from(target_id), 0, 0, 0);
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_update_overlay(
+    _miniport_device_context: Pvoid,
+    _update_overlay: *const DxgkArgUpdateOverlay,
+) -> NtStatusRaw {
+    klog::record(b"UpdateOvl", 0, 0, 0, 0);
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_flip_overlay(
+    _miniport_device_context: Pvoid,
+    _flip_overlay: *const DxgkArgFlipOverlay,
+) -> NtStatusRaw {
+    klog::record(b"FlipOvl", 0, 0, 0, 0);
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_destroy_overlay(_miniport_device_context: Pvoid) -> NtStatusRaw {
+    klog::record(b"DestroyOvl", 0, 0, 0, 0);
     NtStatus::NOT_SUPPORTED.raw()
 }
 
