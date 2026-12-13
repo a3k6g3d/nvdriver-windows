@@ -1032,6 +1032,66 @@ const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, engine_status) == 8);
 /// `DXGK_ENGINESTATUS.Responsive` bit (bit 0 of the union `Value`).
 const DXGK_ENGINESTATUS_RESPONSIVE: u32 = 1;
 
+/// WDDM `DXGKARG_CANCELCOMMAND` (slot 78, `DxgkDdiCancelCommand`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L2812-2844.
+/// Total size: 112 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgCancelCommand {
+    h_context: *mut c_void,
+    p_dma_buffer: *mut c_void,
+    dma_buffer_size: u32,
+    dma_buffer_submission_start_offset: u32,
+    dma_buffer_submission_end_offset: u32,
+    _pad0: u32,
+    p_dma_buffer_private_data: *mut c_void,
+    dma_buffer_private_data_size: u32,
+    dma_buffer_private_data_submission_start_offset: u32,
+    dma_buffer_private_data_submission_end_offset: u32,
+    _pad1: u32,
+    p_allocation_list: *const c_void,
+    allocation_list_size: u32,
+    _pad2: u32,
+    p_patch_location_list: *const c_void,
+    patch_location_list_size: u32,
+    patch_location_list_submission_start: u32,
+    patch_location_list_submission_length: u32,
+    _pad3: u32,
+    dma_buffer_virtual_address: u64,
+    dma_buffer_umd_private_data_size: u32,
+    _pad4: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgCancelCommand>() == 112);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, h_context) == 0);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_dma_buffer) == 8);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_size) == 16);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_submission_start_offset) == 20);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_submission_end_offset) == 24);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_dma_buffer_private_data) == 32);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_private_data_size) == 40);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgCancelCommand,
+        dma_buffer_private_data_submission_start_offset
+    ) == 44
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgCancelCommand,
+        dma_buffer_private_data_submission_end_offset
+    ) == 48
+);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_allocation_list) == 56);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, allocation_list_size) == 64);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_patch_location_list) == 72);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, patch_location_list_size) == 80);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, patch_location_list_submission_start) == 84);
+const _: () =
+    assert!(offset_of!(DxgkArgCancelCommand, patch_location_list_submission_length) == 88);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_virtual_address) == 96);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_umd_private_data_size) == 104);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1838,7 +1898,8 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_system_display_write:
         Option<unsafe extern "system" fn(Pvoid, Pvoid, u32, u32, u32, u32, u32)>,
     /// `+0x270` (slot 78): `DxgkDdiCancelCommand`
-    pub dxgk_ddi_cancel_command: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_cancel_command:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCancelCommand) -> NtStatusRaw>,
     /// `+0x278..+0x288`: `GetChildContainerId`, `PowerRuntimeControlRequest`, `SetVidPnMpo` (3 slots)
     pub _reserved_278_290: [Pvoid; 3],
     /// `+0x290` (slot 82): `DxgkDdiNotifySurpriseRemoval`
