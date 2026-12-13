@@ -870,6 +870,20 @@ const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, source_id) == 8);
 const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, target_id) == 12);
 const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, vid_pn_hw_caps) == 16);
 
+/// WDDM `DXGKARG_QUERYCURRENTFENCE` (`+0x00`: `CurrentFence` [out],
+/// `+0x08`: `NodeOrdinal` [in], `+0x0c`: `EngineOrdinal` [in]).
+#[repr(C)]
+pub struct DxgkArgQueryCurrentFence {
+    pub current_fence: u64,
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryCurrentFence>() == 16);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, current_fence) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, node_ordinal) == 8);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, engine_ordinal) == 12);
+
 /// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
 /// `V2` = 2).
 const VIDPN_INTERFACE_V2: u32 = 2;
@@ -1536,7 +1550,7 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_collect_dbg_info: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x120` (slot 36): `DxgkDdiQueryCurrentFence` (WDK `dispmprt.h`)
     pub dxgk_ddi_query_current_fence:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryCurrentFence) -> NtStatusRaw>,
     /// `+0x128` (slot 37): `DxgkDdiIsSupportedVidPn`
     pub dxgk_ddi_is_supported_vid_pn:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgIsSupportedVidPn) -> NtStatusRaw>,
@@ -5848,11 +5862,20 @@ unsafe extern "system" fn dxgk_ddi_collect_dbg_info(_adapter: Pvoid, _args: Pvoi
 
 unsafe extern "system" fn dxgk_ddi_query_current_fence(
     _adapter: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgQueryCurrentFence,
 ) -> NtStatusRaw {
-    if !args.is_null() {
-        unsafe { *args.cast::<u32>() = 0 };
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &mut *args };
+    klog::record(
+        b"QryFence",
+        u64::from(arg.node_ordinal),
+        u64::from(arg.engine_ordinal),
+        0,
+        0,
+    );
+    arg.current_fence = 0;
     NtStatus::SUCCESS.raw()
 }
 
