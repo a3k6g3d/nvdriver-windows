@@ -2307,7 +2307,7 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSignalMonitoredFence) -> NtStatusRaw>,
     /// `+0x488` (slot 145): `DxgkDdiPresentToHwQueue` (WDK `dispmprt.h`)
     pub dxgk_ddi_present_to_hw_queue:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPresent) -> NtStatusRaw>,
     /// `+0x490..+0x4c0`: WDDM 2.5??????????????????2.6 slots (7 slots)
     pub _reserved_490_4c8: [Pvoid; 7],
     /// `+0x4c8` (slot 153): `DxgkDdiControlInterrupt3`
@@ -4740,11 +4740,19 @@ unsafe extern "system" fn dxgk_ddi_present(
 
 unsafe extern "system" fn dxgk_ddi_present_to_hw_queue(
     h_hw_queue: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgPresent,
 ) -> NtStatusRaw {
     if h_hw_queue.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let a = unsafe { &*args };
+    klog::record(
+        b"P2HWQ",
+        a.dma_size as u64,
+        a.flip_interval as u64,
+        0u64,
+        0u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
