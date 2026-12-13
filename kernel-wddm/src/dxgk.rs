@@ -200,8 +200,11 @@ pub struct DxgkInterface {
         Option<unsafe extern "system" fn(Handle, *mut DxgkArgCbNotifyInterruptData)>,
     /// `+0x88`: `DxgkCbNotifyDpc`
     pub dxgk_cb_notify_dpc: Option<unsafe extern "system" fn(Handle)>,
-    /// `+0x90`: `DxgkCbQueryVidPnInterface`
-    pub dxgk_cb_query_vid_pn_interface: Pvoid,
+    /// `+0x90`: `DxgkCbQueryVidPnInterface` — hands back the
+    /// [`DxgkVidPnInterface`] for a functional VidPN (Wave 17 Part D).
+    pub dxgk_cb_query_vid_pn_interface: Option<
+        unsafe extern "system" fn(DxgkHVIDPN, u32, *mut *const DxgkVidPnInterface) -> NtStatusRaw,
+    >,
     /// `+0x98`: `DxgkCbQueryMonitorInterface`
     pub dxgk_cb_query_monitor_interface: Pvoid,
 }
@@ -262,7 +265,7 @@ impl DxgkInterface {
             _reserved_68_80: [core::ptr::null_mut(); 3],
             dxgk_cb_notify_interrupt: None,
             dxgk_cb_notify_dpc: None,
-            dxgk_cb_query_vid_pn_interface: core::ptr::null_mut(),
+            dxgk_cb_query_vid_pn_interface: None,
             dxgk_cb_query_monitor_interface: core::ptr::null_mut(),
         }
     }
@@ -780,6 +783,146 @@ const MCO_DRIVER: u32 = 5;
 const MP_PREFERRED: u32 = 1;
 /// `D3DKMDT_MODE_PREFERENCE::D3DKMDT_MP_NOTPREFERRED`
 const MP_NOTPREFERRED: u32 = 2;
+
+// ---------------------------------------------------------------------------
+// Wave 17 Part D: VidPN source mode set plumbing (honest CommitVidPn).
+// Layouts verified against the ReactOS WDK copies kept in `target/`
+// (`d3dkmdt_ros8.h`, `d3dkmddi_ros8.h`) and the MSDN ddi pages.
+// ---------------------------------------------------------------------------
+
+/// WDDM `D3DKMDT_HVIDPN` (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHVIDPN = *mut core::ffi::c_void;
+/// WDDM `D3DKMDT_HVIDPNSOURCEMODESET` (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHVidPnSourceModeSet = *mut core::ffi::c_void;
+
+/// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
+/// `V2` = 2).
+const VIDPN_INTERFACE_V2: u32 = 2;
+
+/// WDDM `D3DKMDT_GRAPHICS_RENDERING_FORMAT` — 32 bytes:
+/// `PrimSurfSize`, `VisibleRegionSize`, `Stride`, `PixelFormat`, `ColorBasis`,
+/// `PixelValueAccessMode`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkGraphicsRenderingFormat {
+    pub prim_surf_size: Dxgk2DRegion,
+    pub visible_region_size: Dxgk2DRegion,
+    pub stride: u32,
+    pub pixel_format: u32,
+    pub color_basis: u32,
+    pub pixel_value_access_mode: u32,
+}
+
+const _: () = assert!(size_of::<DxgkGraphicsRenderingFormat>() == 32);
+
+/// WDDM `D3DKMDT_VIDPN_SOURCE_MODE` — 40 bytes: `Id`, `Type`
+/// (`RMT_GRAPHICS` = 1), then the `Format` union whose graphics arm is
+/// [`DxgkGraphicsRenderingFormat`] (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkVidPnSourceMode {
+    pub id: u32,
+    pub r#type: u32,
+    pub graphics: DxgkGraphicsRenderingFormat,
+}
+
+const _: () = assert!(size_of::<DxgkVidPnSourceMode>() == 40);
+const _: () = assert!(offset_of!(DxgkVidPnSourceMode, graphics) == 8);
+
+/// `D3DKMDT_VIDPN_SOURCE_MODE_TYPE::D3DKMDT_RMT_GRAPHICS`
+const RMT_GRAPHICS: u32 = 1;
+
+/// WDDM `DXGK_VIDPNSOURCEMODESET_INTERFACE` — the eight callbacks dxgkrnl
+/// hands back through `DxgkCbQueryVidPnInterface` (no `Version` field; order
+/// verified against the ReactOS `d3dkmddi.h` L965-975).
+#[repr(C)]
+pub struct DxgkVidPnSourceModeSetInterface {
+    pub pfn_get_num_modes:
+        Option<unsafe extern "system" fn(DxgkHVidPnSourceModeSet, *mut usize) -> NtStatusRaw>,
+    pub pfn_acquire_first_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *mut *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_acquire_next_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *const DxgkVidPnSourceMode,
+            *mut *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_acquire_pinned_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *mut *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_release_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_create_new_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *mut *mut DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_add_mode: Option<
+        unsafe extern "system" fn(DxgkHVidPnSourceModeSet, *mut DxgkVidPnSourceMode) -> NtStatusRaw,
+    >,
+    pub pfn_pin_mode:
+        Option<unsafe extern "system" fn(DxgkHVidPnSourceModeSet, u32) -> NtStatusRaw>,
+}
+
+/// WDDM `DXGK_VIDPN_INTERFACE` — `Version` first, then the ten callbacks
+/// (order verified against the ReactOS `d3dkmddi.h` L1212-1225). Only the
+/// source-mode-set callbacks are typed; the rest are opaque pointers.
+#[repr(C)]
+pub struct DxgkVidPnInterface {
+    pub version: u32,
+    pub _pad: u32,
+    pub pfn_get_topology: Pvoid,
+    pub pfn_acquire_source_mode_set: Option<
+        unsafe extern "system" fn(
+            DxgkHVIDPN,
+            u32,
+            *mut DxgkHVidPnSourceModeSet,
+            *mut *const DxgkVidPnSourceModeSetInterface,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_release_source_mode_set: Pvoid,
+    pub pfn_create_new_source_mode_set: Pvoid,
+    pub pfn_assign_source_mode_set: Pvoid,
+    pub pfn_assign_multisampling_method_set: Pvoid,
+    pub pfn_acquire_target_mode_set: Pvoid,
+    pub pfn_release_target_mode_set: Pvoid,
+    pub pfn_create_new_target_mode_set: Pvoid,
+    pub pfn_assign_target_mode_set: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkVidPnInterface>() == 88);
+const _: () = assert!(offset_of!(DxgkVidPnInterface, pfn_acquire_source_mode_set) == 0x10);
+
+/// WDDM `DXGKARG_COMMITVIDPN` (`d3dkmddi.h` L874-881): `hFunctionalVidPn`,
+/// `AffectedVidPnSourceId`, `Flags` (a `UINT` union), `hPrimaryAllocation`,
+/// `MonitorConnectivityChecks`.
+#[repr(C)]
+pub struct DxgkArgCommitVidPn {
+    pub h_functional_vid_pn: DxgkHVIDPN,
+    pub affected_vid_pn_source_id: u32,
+    pub flags: u32,
+    pub h_primary_allocation: Pvoid,
+    pub monitor_connectivity_checks: u32,
+    pub _pad: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgCommitVidPn>() == 32);
+const _: () = assert!(offset_of!(DxgkArgCommitVidPn, affected_vid_pn_source_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgCommitVidPn, h_primary_allocation) == 0x10);
+const _: () = assert!(offset_of!(DxgkArgCommitVidPn, monitor_connectivity_checks) == 0x18);
 
 /// WDDM `DXGKARG_CREATEPROCESS` (`+0x00`: `hDxgkProcess`, `+0x08`: `hKmdProcess` out, `+0x10`: `Flags`).
 #[repr(C)]
@@ -3094,17 +3237,96 @@ unsafe extern "system" fn dxgk_ddi_commit_vid_pn(
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
     let _gsp_guard = GspLockGuard::acquire(&ctx.gsp_lock);
     let _guard = unsafe { ctx.state_lock.lock_raise_to_dpc() };
-    // Commit the mode the EDID actually advertises (preferred timing decoded
-    // from block 0) instead of the hardcoded 4K60 placeholder.
+    let arg = unsafe { &*(args.cast::<DxgkArgCommitVidPn>()) };
+    // Wave 17 Part D: honour the VidPN dxgkrnl actually asks for. The source
+    // id comes from the argument (not a hardcoded 0) and the resolution is
+    // read back from the functional VidPN's source mode set when dxgkrnl
+    // exposes one; otherwise fall back to the EDID-preferred mode (preferred
+    // timing decoded from block 0). Best-effort throughout: a missing
+    // callback or a failing query never fails the DDI.
+    let source_id = arg.affected_vid_pn_source_id;
     let pref = ctx.display.preferred_mode();
+    let mut mode = pref;
+    let mut from_vid_pn = 0u64;
+    if let (Some(query), false) = (
+        ctx.dxgk_interface.dxgk_cb_query_vid_pn_interface,
+        arg.h_functional_vid_pn.is_null(),
+    ) {
+        let mut vid_pn_iface: *const DxgkVidPnInterface = core::ptr::null();
+        if unsafe {
+            query(
+                arg.h_functional_vid_pn,
+                VIDPN_INTERFACE_V2,
+                &mut vid_pn_iface,
+            )
+        } == 0
+            && !vid_pn_iface.is_null()
+        {
+            let vid_pn_iface = unsafe { &*vid_pn_iface };
+            if let Some(acquire) = vid_pn_iface.pfn_acquire_source_mode_set {
+                let mut hset: DxgkHVidPnSourceModeSet = core::ptr::null_mut();
+                let mut sms_iface: *const DxgkVidPnSourceModeSetInterface = core::ptr::null();
+                if unsafe {
+                    acquire(
+                        arg.h_functional_vid_pn,
+                        source_id,
+                        &mut hset,
+                        &mut sms_iface,
+                    )
+                } == 0
+                    && !hset.is_null()
+                    && !sms_iface.is_null()
+                {
+                    let sms_iface = unsafe { &*sms_iface };
+                    if let (Some(first), Some(next)) = (
+                        sms_iface.pfn_acquire_first_mode_info,
+                        sms_iface.pfn_acquire_next_mode_info,
+                    ) {
+                        let mut cur: *const DxgkVidPnSourceMode = core::ptr::null();
+                        if unsafe { first(hset, &mut cur) } == 0 && !cur.is_null() {
+                            let m = unsafe { &*cur };
+                            if m.r#type == RMT_GRAPHICS {
+                                let cx = m.graphics.prim_surf_size.cx;
+                                let cy = m.graphics.prim_surf_size.cy;
+                                if cx != 0 && cy != 0 {
+                                    let candidate = DisplayMode {
+                                        width: cx,
+                                        height: cy,
+                                        refresh_hz: pref.refresh_hz,
+                                        bits_per_pixel: 32,
+                                    };
+                                    if DisplayEngine::is_mode_supported(candidate) {
+                                        mode = candidate;
+                                        from_vid_pn = 1;
+                                    }
+                                }
+                            }
+                            // Walk the rest so the klog can report the set size.
+                            let mut count = 1u64;
+                            let mut cursor = cur;
+                            let mut nxt: *const DxgkVidPnSourceMode = core::ptr::null();
+                            while count < 8 {
+                                if unsafe { next(hset, cursor, &mut nxt) } != 0 || nxt.is_null() {
+                                    break;
+                                }
+                                cursor = nxt;
+                                count += 1;
+                            }
+                            klog::record(b"VidPnModes", source_id as u64, count, 0, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
     klog::record(
         b"CommitVP",
-        pref.width as u64 | (pref.height as u64) << 32,
-        pref.refresh_hz as u64,
-        0,
-        0,
+        mode.width as u64 | (mode.height as u64) << 32,
+        mode.refresh_hz as u64,
+        source_id as u64,
+        from_vid_pn,
     );
-    NtStatus::from_nv_status(ctx.display.commit_mode(0, pref)).raw()
+    NtStatus::from_nv_status(ctx.display.commit_mode(source_id, mode)).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_update_active_vid_pn_present_path(
