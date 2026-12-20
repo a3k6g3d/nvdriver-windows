@@ -158,11 +158,12 @@ fn validate() -> Result<(), String> {
         ]),
     )?;
     step(
-        "cargo clippy --workspace --all-targets -D warnings",
+        "cargo clippy --workspace --all-targets -- -D warnings",
         std::process::Command::new("cargo").args([
             "clippy",
             "--workspace",
             "--all-targets",
+            "--",
             "-D",
             "warnings",
         ]),

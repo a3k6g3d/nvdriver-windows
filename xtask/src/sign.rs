@@ -13,20 +13,40 @@ const LOCAL_SUBJECT: &str = "CN=nvdriver-windows Local Test Signing";
 
 /// Run a PowerShell script and return its stdout.
 pub fn run_ps(script: &str) -> Result<String, String> {
-    // Write to a temp .ps1 (avoid quoting hell on the command line).
-    let mut tmp = std::env::temp_dir();
-    tmp.push("nvdriver_xtask_sign.ps1");
-    fs::File::create(&tmp)
-        .and_then(|mut f| {
-            f.write_all(script.as_bytes())?;
-            f.flush()
-        })
-        .map_err(|e| format!("cannot write temp script: {e}"))?;
+    // Write to a temp .ps1 (avoid quoting hell on the command line). The
+    // file must be unique per invocation: concurrent xtask runs sharing one
+    // fixed name would overwrite each other's script mid-flight. create_new
+    // fails if the name exists, so retry with a distinct suffix.
+    let dir = std::env::temp_dir();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos())
+        .unwrap_or(0);
+    let pid = std::process::id();
+    let mut tmp = dir.join(format!("nvdriver_xtask_sign_{pid}_{stamp}.ps1"));
+    for attempt in 0..16u32 {
+        match fs::File::options().create_new(true).write(true).open(&tmp) {
+            Ok(mut f) => {
+                f.write_all(script.as_bytes())
+                    .and_then(|_| f.flush())
+                    .map_err(|e| format!("cannot write temp script: {e}"))?;
+                break;
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt < 15 => {
+                tmp = dir.join(format!("nvdriver_xtask_sign_{pid}_{stamp}{attempt}.ps1"));
+            }
+            Err(e) => return Err(format!("cannot write temp script: {e}")),
+        }
+    }
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
         .arg(&tmp)
         .output()
-        .map_err(|e| format!("powershell failed to start: {e}"))?;
+        .map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("powershell failed to start: {e}")
+        })?;
+    let _ = fs::remove_file(&tmp);
     let stdout = String::from_utf8_lossy(&out.stdout).to_string();
     let stderr = String::from_utf8_lossy(&out.stderr).to_string();
     if !out.status.success() {

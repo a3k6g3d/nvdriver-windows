@@ -27,6 +27,12 @@ fn exists(p: &Path) -> bool {
     p.try_exists().unwrap_or(false)
 }
 
+/// Embed a path in a PowerShell single-quoted literal string: the only
+/// escape needed is doubling every apostrophe (' -> '').
+fn ps_single_quoted(p: &Path) -> String {
+    format!("'{}'", p.display().to_string().replace('\'', "''"))
+}
+
 /// Depth-capped recursive first-match walk (mirrors Get-ChildItem -Recurse
 /// -Filter | Select-Object -First 1: enumeration is alphabetical, the same
 /// order .NET uses, so the same file is picked).
@@ -73,13 +79,20 @@ fn find_signtool() -> Option<PathBuf> {
 /// the PowerShell `-replace` operators (single-line semantics: `$1` stops at
 /// the line end, `r`n` is a literal CRLF, the tail is dropped).
 fn patch_inf_for_umd(content: &str, host_umd_dir: &Path) -> String {
+    // The INF is LF in the git index and CRLF in working copies with
+    // autocrlf: match whichever line endings the checked-out file uses.
+    let eol = if content.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    };
     let mut txt = content.replace(
         "nvdriver_wddm.sys = 1",
-        "nvdriver_wddm.sys = 1\r\nnvcubins.bin = 1",
+        &format!("nvdriver_wddm.sys = 1{eol}nvcubins.bin = 1"),
     );
     txt = txt.replace(
-        "nvdriver_wddm.sys\r\n",
-        "nvdriver_wddm.sys\r\nnvcubins.bin\r\n",
+        &format!("nvdriver_wddm.sys{eol}"),
+        &format!("nvdriver_wddm.sys{eol}nvcubins.bin{eol}"),
     );
 
     let nvldumdx = host_umd_dir.join("nvldumdx.dll");
@@ -100,18 +113,15 @@ fn patch_inf_for_umd(content: &str, host_umd_dir: &Path) -> String {
     }
     let nvd3d12scx = host_umd_dir.join("nvd3d12scx.dll");
     if exists(&nvd3d12scx) {
-        let marker = "(HKR,, OpenGLVersion,";
+        let marker = "HKR,, OpenGLVersion,";
         if let Some(pos) = txt.find(marker) {
-            let eol = txt[pos..]
-                .find("\r\n")
-                .map(|i| pos + i)
-                .unwrap_or(txt.len());
-            let rest = txt[eol + 2..].to_string();
+            let eol_len = eol.len();
+            let eol_pos = txt[pos..].find(eol).map(|i| pos + i).unwrap_or(txt.len());
+            let rest = txt[eol_pos + eol_len..].to_string();
             txt = format!(
-                "{}\r\nHKR,, UserModeDriverCompiler,            0x00000000, \"{}\"\r\n{}",
-                &txt[..eol],
-                nvd3d12scx.display(),
-                rest
+                "{head}{eol}HKR,, UserModeDriverCompiler,            0x00000000, \"{dll}\"{eol}{rest}",
+                head = &txt[..eol_pos],
+                dll = nvd3d12scx.display(),
             );
         }
     }
@@ -169,18 +179,21 @@ pub fn run(opts: &PackageOptions) -> Result<(), String> {
 
     if let Some(inf2cat) = find_inf2cat() {
         println!("Running inf2cat: {}", inf2cat.display());
+        // inf2cat wants "/driver:<dir>" as ONE argument: two separate args
+        // make it parse an empty /driver: and the path as a stray option.
+        let driver_arg = format!("/driver:{}", opts.out_dir.display());
         let status = Command::new(&inf2cat)
-            .arg("/driver:")
-            .arg(&opts.out_dir)
+            .arg(&driver_arg)
             .arg("/os:10_VB_X64")
             .arg("/verbose")
             .status()
             .map_err(|e| format!("inf2cat failed to start: {e}"))?;
         if !status.success() {
-            println!(
-                "inf2cat exited with success: false (code {:?})",
-                status.code()
-            );
+            return Err(format!(
+                "inf2cat failed (exit {:?}) for {}",
+                status.code(),
+                opts.out_dir.display()
+            ));
         }
     } else {
         println!("inf2cat.exe not found under Windows Kits; skipping catalog generation");
@@ -199,11 +212,11 @@ if(-not $c){{
   $c=New-SelfSignedCertificate -Type CodeSigningCert -Subject '{CERT_SUBJECT}' `
     -CertStoreLocation Cert:\\LocalMachine\\My -KeyExportPolicy Exportable
 }}
-$cer=Join-Path '{out}' 'nvdriver_wddm_test.cer';
+$cer=Join-Path {out_q} 'nvdriver_wddm_test.cer';
 Export-Certificate -Cert $c -FilePath $cer | Out-Null;
-$st='{st}';
-$s='{s}';
-$cat='{cat}';
+$st={st_q};
+$s={s_q};
+$cat={cat_q};
 & $st sign /v /fd SHA256 /sm /s My /sha1 $c.Thumbprint $s | Out-Null;
 if(-not $? -and $LASTEXITCODE -ne 0){{throw 'signtool failed for '+$s}}
 if(Test-Path $cat){{
@@ -212,10 +225,10 @@ if(Test-Path $cat){{
 }}
 Write-Output ('THUMB '+$c.Thumbprint)
 ",
-            out = opts.out_dir.display(),
-            st = signtool.display(),
-            s = out_sys.display(),
-            cat = cat.display()
+            out_q = ps_single_quoted(&opts.out_dir),
+            st_q = ps_single_quoted(&signtool),
+            s_q = ps_single_quoted(&out_sys),
+            cat_q = ps_single_quoted(&cat)
         );
         let out = sign::run_ps(&ps)?;
         for line in out.lines() {
@@ -235,4 +248,61 @@ Write-Output ('THUMB '+$c.Thumbprint)
 
     println!("Package output: {}", opts.out_dir.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_host_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("nvdrv_pkg_test_{tag}"));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// P1-4 regression: the nvcubins.bin CopyFiles patch must apply on both
+    /// CRLF working copies and LF checkouts (the INF is LF in the git index).
+    #[test]
+    fn patch_inf_crlf_and_lf() {
+        for (eol, tag) in [("\r\n", "crlf"), ("\n", "lf")] {
+            let host = temp_host_dir(tag);
+            let inf = format!(
+                "[SourceDisksFiles]{eol}nvdriver_wddm.sys = 1{eol}\n\
+                 [NvDriver_KMD_CopyFiles]{eol}nvdriver_wddm.sys{eol}\n\
+                 HKR,, OpenGLVersion,                     0x00010001, 0x00001000{eol}",
+            );
+            let patched = patch_inf_for_umd(&inf, &host);
+            assert!(
+                patched.contains(&format!("nvdriver_wddm.sys = 1{eol}nvcubins.bin = 1")),
+                "SourceDisksFiles patch missing for {tag}"
+            );
+            assert!(
+                patched.contains(&format!("nvdriver_wddm.sys{eol}nvcubins.bin{eol}")),
+                "CopyFiles patch missing for {tag}"
+            );
+            fs::remove_dir_all(&host).unwrap();
+        }
+    }
+
+    /// P2-7 regression: the UserModeDriverCompiler marker must match the
+    /// real INF line (no opening paren) and insert the compiler line after it.
+    #[test]
+    fn patch_inf_compiler_marker_with_real_inf_line() {
+        let host = temp_host_dir("marker");
+        fs::write(host.join("nvd3d12scx.dll"), b"x").unwrap();
+        let inf = "HKR,, OpenGLVersion,                     0x00010001, 0x00001000\n";
+        let patched = patch_inf_for_umd(inf, &host);
+        assert!(patched.contains("UserModeDriverCompiler"));
+        assert!(patched.contains("nvd3d12scx.dll"));
+        assert!(patched.starts_with("HKR,, OpenGLVersion,"));
+        fs::remove_dir_all(&host).unwrap();
+    }
+
+    /// P2-8 regression: apostrophes doubled for PowerShell single-quoted strings.
+    #[test]
+    fn ps_quoting_apostrophe() {
+        let p = PathBuf::from(r"C:\tmp\it's dir");
+        assert_eq!(ps_single_quoted(&p), r"'C:\tmp\it''s dir'");
+    }
 }

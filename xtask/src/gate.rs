@@ -194,7 +194,7 @@ fn simd_mention(line: &str) -> bool {
         while let Some(rel) = lower[from..].find("mm") {
             let at = from + rel;
             if at == 0 || !is_word_byte(bytes[at - 1]) {
-                if at + 2 < len && matches!(bytes[at + 2], b'1'..=b'7') {
+                if at + 2 < len && matches!(bytes[at + 2], b'0'..=b'7') {
                     let i = at + 3;
                     if i >= len || !is_word_byte(bytes[i]) {
                         hit = true;
@@ -511,6 +511,10 @@ mod tests {
         assert!(!simd_mention("mov rax,[rcx+0x10]"));
         assert!(!simd_mention("call qword ptr [rdx+0x10]"));
         assert!(simd_mention("fldl st(0)"));
+        // MMX registers mm0-mm7 are forbidden (regression: mm0 was missed)
+        assert!(simd_mention("movq mm0,[rcx]"));
+        assert!(simd_mention("paddb mm7,mm1"));
+        assert!(!simd_mention("mov mm0x,rax"));
     }
 
     #[test]
