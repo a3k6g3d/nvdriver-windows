@@ -1500,19 +1500,19 @@ const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, source_id) == 8);
 const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, target_id) == 12);
 const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, vid_pn_hw_caps) == 16);
 
-/// WDDM `DXGKARG_QUERYCURRENTFENCE` (`+0x00`: `CurrentFence` [out],
-/// `+0x08`: `NodeOrdinal` [in], `+0x0c`: `EngineOrdinal` [in]).
+/// WDDM `DXGKARG_QUERYCURRENTFENCE` (12 bytes: `CurrentFence` u32 [out]
+/// `+0x00`, `NodeOrdinal` u32 [in] `+0x04`, `EngineOrdinal` u32 [in] `+0x08`).
 #[repr(C)]
 pub struct DxgkArgQueryCurrentFence {
-    pub current_fence: u64,
+    pub current_fence: u32,
     pub node_ordinal: u32,
     pub engine_ordinal: u32,
 }
 
-const _: () = assert!(size_of::<DxgkArgQueryCurrentFence>() == 16);
+const _: () = assert!(size_of::<DxgkArgQueryCurrentFence>() == 12);
 const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, current_fence) == 0);
-const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, node_ordinal) == 8);
-const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, engine_ordinal) == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, node_ordinal) == 4);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, engine_ordinal) == 8);
 
 /// WDDM `DXGKARG_RESETENGINE` (`+0x00`: `NodeOrdinal` [in],
 /// `+0x04`: `EngineOrdinal` [in], `+0x08`: `LastAbortedFenceId` [out]).
@@ -1528,18 +1528,19 @@ const _: () = assert!(offset_of!(DxgkArgResetEngine, node_ordinal) == 0);
 const _: () = assert!(offset_of!(DxgkArgResetEngine, engine_ordinal) == 4);
 const _: () = assert!(offset_of!(DxgkArgResetEngine, last_aborted_fence_id) == 8);
 
-/// WDDM `DXGKARG_QUERYDEPENDENTENGINEGROUP` (12 bytes): the node and engine
-/// whose dependent node ordinal mask is requested, and the mask the miniport
-/// fills in (a bit set for each node the engine depends on).
+/// WDDM `DXGKARG_QUERYDEPENDENTENGINEGROUP` (16 bytes): the node and engine
+/// whose dependent node ordinal mask is requested, and the `ULONGLONG` mask
+/// the miniport fills in at `+0x08` (a bit set for each node the engine
+/// depends on).
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct DxgkArgQueryDependentEngineGroup {
     pub node_ordinal: u32,
     pub engine_ordinal: u32,
-    pub dependent_node_ordinal_mask: u32,
+    pub dependent_node_ordinal_mask: u64,
 }
 
-const _: () = assert!(size_of::<DxgkArgQueryDependentEngineGroup>() == 12);
+const _: () = assert!(size_of::<DxgkArgQueryDependentEngineGroup>() == 16);
 const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, node_ordinal) == 0);
 const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, engine_ordinal) == 4);
 const _: () = assert!(
@@ -1583,12 +1584,10 @@ pub struct DxgkArgGetStandardAllocationDriverData {
     pub _pad1: u32,
     pub p_resource_private_driver_data: *mut core::ffi::c_void,
     pub resource_private_driver_data_size: u32,
-    pub _pad2: u32,
     pub physical_adapter_index: u32,
-    pub _pad3: u32,
 }
 
-const _: () = assert!(size_of::<DxgkArgGetStandardAllocationDriverData>() == 56);
+const _: () = assert!(size_of::<DxgkArgGetStandardAllocationDriverData>() == 48);
 const _: () = assert!(
     offset_of!(
         DxgkArgGetStandardAllocationDriverData,
@@ -1624,7 +1623,7 @@ const _: () = assert!(
     offset_of!(
         DxgkArgGetStandardAllocationDriverData,
         physical_adapter_index
-    ) == 48
+    ) == 44
 );
 
 /// WDDM `DXGKARG_CANCELCOMMAND` (slot 78, `DxgkDdiCancelCommand`).
@@ -2829,14 +2828,14 @@ const _: () = {
     assert!(size_of::<DxgkArgCloseAllocation>() == 0x10);
 };
 
-/// WDDM `DXGKARG_DESCRIBEALLOCATION` (44 B): hAllocation, Width, Height, Format, MultisampleMethod, RefreshRate, PrivateDriverFormatAttribute, Flags, Rotation.
+/// WDDM `DXGKARG_DESCRIBEALLOCATION` (48 B): hAllocation, Width, Height, Format, MultisampleMethod (8B union: SampleCount/Quality), RefreshRate, PrivateDriverFormatAttribute, Flags, Rotation.
 #[repr(C)]
 pub struct DxgkArgDescribeAllocation {
     pub h_allocation: Pvoid,
     pub width: u32,
     pub height: u32,
     pub format: u32,
-    pub multisample_method: u32,
+    pub multisample_method: [u32; 2],
     pub refresh_rate: [u32; 2],
     pub private_driver_format_attribute: u32,
     pub flags: u32,
@@ -2849,12 +2848,12 @@ const _: () = {
     assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, height) == 12);
     assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, format) == 16);
     assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, multisample_method) == 20);
-    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, refresh_rate) == 24);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, refresh_rate) == 28);
     assert!(
-        core::mem::offset_of!(DxgkArgDescribeAllocation, private_driver_format_attribute) == 32
+        core::mem::offset_of!(DxgkArgDescribeAllocation, private_driver_format_attribute) == 36
     );
-    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, flags) == 36);
-    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, rotation) == 40);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, flags) == 40);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, rotation) == 44);
 };
 
 /// Exact x64 WDK `DXGK_BUILDPAGINGBUFFER_UPDATEPAGETABLE` (`0x68` B, starts at `+0x28` of `DXGKARG_BUILDPAGINGBUFFER`).
@@ -4747,7 +4746,7 @@ unsafe fn start_runtime(
                     nv_win_core::gpu::display::edid_rm::NV04_DISPLAY_COMMON_CLASS,
                     &mut [],
                 );
-                let alloc_ok = matches!(alloc, Ok(nv_win_abi::NvStatus::OK));
+                let alloc_ok = matches!(alloc, crate::gsp_session::AllocReceipt::Accepted);
                 klog::record(
                     b"DispAlloc",
                     u64::from(alloc_ok),
@@ -5602,19 +5601,20 @@ unsafe extern "system" fn dxgk_ddi_set_power_state(
 
 unsafe extern "system" fn dxgk_ddi_reset_device(_miniport_device_context: Pvoid) {}
 unsafe extern "system" fn dxgk_ddi_query_dependent_engine_group(
-    _miniport_device_context: Pvoid,
+    miniport_device_context: Pvoid,
     p_args: *mut DxgkArgQueryDependentEngineGroup,
 ) -> NtStatusRaw {
-    if !p_args.is_null() {
+    if !miniport_device_context.is_null() && !p_args.is_null() {
         let args = unsafe { &mut *p_args };
         // 1419a9830: the dependent mask comes from the active inventory.
-        // The WDK arg's mask is u32 at +0x08.
+        // The WDK arg's mask is ULONGLONG at +0x08.
         args.dependent_node_ordinal_mask = (nv_win_core::rmapi::dependent_nodes(args.node_ordinal)
-            .unwrap_or(0) as u32)
-            .max(1u32.checked_shl(args.node_ordinal).unwrap_or(0));
+            .unwrap_or(0) as u64)
+            .max(1u64.checked_shl(args.node_ordinal).unwrap_or(0));
     }
     NtStatus::SUCCESS.raw()
 }
+
 unsafe extern "system" fn dxgk_ddi_query_engine_status(
     miniport_device_context: Pvoid,
     p_args: *mut DxgkArgQueryEngineStatus,
@@ -10147,7 +10147,7 @@ unsafe extern "system" fn dxgk_ddi_query_current_fence(
     let Some(index) = scheduler_node(arg.node_ordinal, arg.engine_ordinal) else {
         return NtStatus::INVALID_PARAMETER.raw();
     };
-    arg.current_fence = u64::from(ctx.lanes[index * 8].completed.load(Ordering::Acquire));
+    arg.current_fence = ctx.lanes[index * 8].completed.load(Ordering::Acquire);
     NtStatus::SUCCESS.raw()
 }
 
@@ -10167,11 +10167,17 @@ unsafe extern "system" fn dxgk_ddi_close_allocation(
     device: Pvoid,
     args: *const DxgkArgCloseAllocation,
 ) -> NtStatusRaw {
-    if args.is_null() {
-        return NtStatus::INVALID_PARAMETER.raw();
+    // Null arguments are tolerated: the module's close() checks them
+    // itself, and VidMm calls this with (NULL, NULL) during teardown.
+    if !args.is_null() {
+        klog::record(
+            b"CloseAlloc",
+            u64::from(unsafe { (*args).num_allocations }),
+            0,
+            0,
+            0,
+        );
     }
-    let arg = unsafe { &*args };
-    klog::record(b"CloseAlloc", u64::from(arg.num_allocations), 0, 0, 0);
     unsafe { allocation::close(device.cast(), args.cast()) };
     NtStatus::SUCCESS.raw()
 }

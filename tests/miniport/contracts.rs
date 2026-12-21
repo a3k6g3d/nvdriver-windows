@@ -433,7 +433,7 @@ fn virtual_submission_without_private_pointer_does_not_reserve_a_lane() {
 
 #[test]
 fn no_adapter_leaves_engine_query_and_reset_outputs_untouched() {
-    let mut group = QueryDependentEngineGroup {
+    let mut group = DxgkArgQueryDependentEngineGroup {
         node_ordinal: 0,
         engine_ordinal: 0,
         dependent_node_ordinal_mask: 0xaaaa_0000_5555_1111,
@@ -1659,7 +1659,7 @@ fn queued_preemption_does_not_cross_lane_or_adapter_boundaries() {
         assert_eq!(trace.packets[1], [2, 6, 0, 1, 0, 0]);
         ctx.lanes[i].submitted.store(19, Ordering::Release);
         emit_fence(ctx, 1, 19);
-        let mut query = QueryCurrentFence {
+        let mut query = DxgkArgQueryCurrentFence {
             node_ordinal: 1,
             engine_ordinal: 0,
             current_fence: 0,
@@ -1673,7 +1673,7 @@ fn queued_preemption_does_not_cross_lane_or_adapter_boundaries() {
         assert_eq!(query.current_fence, 19);
     });
     with_adapter(|ctx| {
-        let mut query = QueryCurrentFence {
+        let mut query = DxgkArgQueryCurrentFence {
             node_ordinal: 1,
             engine_ordinal: 0,
             current_fence: u32::MAX,
@@ -2692,7 +2692,7 @@ fn dependent_mask_contains_the_entire_affected_graphics_group() {
     with_adapter(|ctx| {
         for (node, expected) in [(0, 0x19), (1, 2), (2, 4), (3, 0x19), (4, 0x19)] {
             for engine in [0, 1, 0xffff_ffff] {
-                let mut args = QueryDependentEngineGroup {
+                let mut args = DxgkArgQueryDependentEngineGroup {
                     node_ordinal: node,
                     engine_ordinal: engine,
                     dependent_node_ordinal_mask: u64::MAX,
