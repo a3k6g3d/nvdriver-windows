@@ -3198,26 +3198,26 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateContext) -> NtStatusRaw>,
     /// `+0x1d8` (slot 59): `DxgkDdiDestroyContext`
     pub dxgk_ddi_destroy_context: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
-    /// `+0x1e0` (slot 60): `DxgkDdiDescribePageTable` (WDDM 1.1, opaque)
+    /// `+0x1e0` (slot 60): `DxgkDdiLinkDevice` (WDDM 1.1, opaque)
+    pub dxgk_ddi_link_device: Pvoid,
+    /// `+0x1e8` (slot 61): `DxgkDdiSetDisplayPrivateDriverFormat` (WDDM 1.1, opaque)
+    pub dxgk_ddi_set_display_private_driver_format: Pvoid,
+    /// `+0x1f0` (slot 62): `DxgkDdiDescribePageTable` (WDDM 1.1, opaque)
     pub dxgk_ddi_describe_page_table: Pvoid,
-    /// `+0x1e8` (slot 61): `DxgkDdiUpdatePageTable` (WDDM 1.1, opaque)
+    /// `+0x1f8` (slot 63): `DxgkDdiUpdatePageTable` (WDDM 1.1, opaque)
     pub dxgk_ddi_update_page_table: Pvoid,
-    /// `+0x1f0` (slot 62): `DxgkDdiUpdatePageDirectory` (WDDM 1.1, opaque)
+    /// `+0x200` (slot 64): `DxgkDdiUpdatePageDirectory` (WDDM 1.1, opaque)
     pub dxgk_ddi_update_page_directory: Pvoid,
-    /// `+0x1f8` (slot 63): `DxgkDdiMovePageDirectory` (WDDM 1.1, opaque)
+    /// `+0x208` (slot 65): `DxgkDdiMovePageDirectory` (WDDM 1.1, opaque)
     pub dxgk_ddi_move_page_directory: Pvoid,
-    /// `+0x200` (slot 64): `DxgkDdiSubmitRender` (WDDM 1.1, opaque)
+    /// `+0x210` (slot 66): `DxgkDdiSubmitRender` (WDDM 1.1, opaque)
     pub dxgk_ddi_submit_render: Pvoid,
-    /// `+0x208` (slot 65): `DxgkDdiCreateAllocation2` (WDDM 1.1, opaque)
+    /// `+0x218` (slot 67): `DxgkDdiCreateAllocation2` (WDDM 1.1, opaque)
     pub dxgk_ddi_create_allocation2: Pvoid,
-    /// `+0x210` (slot 66): `DxgkDdiRenderKm` (WDDM 1.1, same sig as DxgkDdiRender)
+    /// `+0x220` (slot 68): `DxgkDdiRenderKm` (WDDM 1.1, same sig as DxgkDdiRender)
     pub dxgk_ddi_render_km:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgRender) -> NtStatusRaw>,
-    /// `+0x218` (slot 67): Reserved (WDDM 1.1)
-    pub _reserved_218: Pvoid,
-    /// `+0x220` (slot 68): WDDM 1.1 reserved
-    pub _reserved_220: Pvoid,
-    /// `+0x228` (slot 69): WDDM 1.1 reserved
+    /// `+0x228` (slot 69): Reserved (WDDM 1.1)
     pub _reserved_228: Pvoid,
     /// `+0x230` (slot 70): `DxgkDdiQueryVidPnHWCapability`
     pub dxgk_ddi_query_vid_pn_hw_capability:
@@ -3271,7 +3271,7 @@ pub struct DriverInitializationData {
         ) -> NtStatusRaw,
     >,
     /// `+0x288` (slot 81): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay`
-    pub dxgk_ddi_set_vid_pn_mpo: Option<
+    pub dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay: Option<
         unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddressMpo) -> NtStatusRaw,
     >,
     /// `+0x290` (slot 82): `DxgkDdiNotifySurpriseRemoval`
@@ -3330,7 +3330,7 @@ pub struct DriverInitializationData {
     /// `+0x308` (slot 97): `DxgkDdiDestroyProcess`
     pub dxgk_ddi_destroy_process: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x310` (slot 98): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay2`
-    pub dxgk_ddi_set_vid_pn_mpo2: Option<
+    pub dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2: Option<
         unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddressMpo2) -> NtStatusRaw,
     >,
     /// `+0x318` (slot 99): Reserved1
@@ -3359,11 +3359,11 @@ pub struct DriverInitializationData {
         unsafe extern "system" fn(Pvoid, *mut DxgkArgSetVidPnSourceAddressMpo3) -> NtStatusRaw,
     >,
     /// `+0x350` (slot 106): `DxgkDdiPostMultiPlaneOverlayPresent`
-    pub dxgk_ddi_post_mpo_present: Option<
+    pub dxgk_ddi_post_multi_plane_overlay_present: Option<
         unsafe extern "system" fn(Pvoid, *const DxgkArgPostMultiPlaneOverlayPresent) -> NtStatusRaw,
     >,
     /// `+0x358` (slot 107): `DxgkDdiValidateUpdateAllocationProperty`
-    pub dxgk_ddi_validate_update_alloc_property: Option<
+    pub dxgk_ddi_validate_update_allocation_property: Option<
         unsafe extern "system" fn(
             Pvoid,
             *const DxgkArgValidateUpdateAllocationProperty,
@@ -3427,7 +3427,7 @@ pub struct DriverInitializationData {
     >,
     /// `+0x3d8` (slot 123): `DxgkDdiSetTargetAdjustedColorimetry`
     pub dxgk_ddi_set_target_adjusted_colorimetry:
-        Option<unsafe extern "system" fn(Pvoid, u32, u32) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
     /// `+0x3e0` (slot 124): `DxgkDdiDisplayDetectControl`
     pub dxgk_ddi_display_detect_control:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDisplayDetectControl) -> NtStatusRaw>,
@@ -3550,7 +3550,7 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_overlay) == 0x1c8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_context) == 0x1d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_context) == 0x1d8);
-    assert!(offset_of!(DriverInitializationData, dxgk_ddi_render_km) == 0x210);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_render_km) == 0x220);
     assert!(
         offset_of!(
             DriverInitializationData,
@@ -3579,7 +3579,12 @@ const _: () = {
             dxgk_ddi_power_runtime_control_request
         ) == 0x280
     );
-    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_vid_pn_mpo) == 0x288);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay
+        ) == 0x288
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_notify_surprise_removal) == 0x290);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_node_metadata) == 0x298);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_power_p_state) == 0x2a0);
@@ -3606,7 +3611,12 @@ const _: () = {
     );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_process) == 0x300);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_process) == 0x308);
-    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_vid_pn_mpo2) == 0x310);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2
+        ) == 0x310
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_reserved1) == 0x318);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_reserved2) == 0x320);
     assert!(
@@ -3615,6 +3625,7 @@ const _: () = {
             dxgk_ddi_power_runtime_set_device_handle
         ) == 0x328
     );
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_stable_power_state) == 0x330);
     assert!(
         offset_of!(
             DriverInitializationData,
@@ -3633,11 +3644,16 @@ const _: () = {
             dxgk_ddi_set_vid_pn_source_address_mpo3
         ) == 0x348
     );
-    assert!(offset_of!(DriverInitializationData, dxgk_ddi_post_mpo_present) == 0x350);
     assert!(
         offset_of!(
             DriverInitializationData,
-            dxgk_ddi_validate_update_alloc_property
+            dxgk_ddi_post_multi_plane_overlay_present
+        ) == 0x350
+    );
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_validate_update_allocation_property
         ) == 0x358
     );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_mode_behavior) == 0x360);
@@ -3890,11 +3906,14 @@ impl DriverInitializationData {
                 Some(dxgk_ddi_check_multi_plane_overlay_support3);
             table.dxgk_ddi_set_vid_pn_source_address_mpo3 =
                 Some(dxgk_ddi_set_vid_pn_source_address_mpo3);
-            table.dxgk_ddi_set_vid_pn_mpo = Some(dxgk_ddi_set_vid_pn_mpo);
-            table.dxgk_ddi_set_vid_pn_mpo2 = Some(dxgk_ddi_set_vid_pn_mpo2);
-            table.dxgk_ddi_post_mpo_present = Some(dxgk_ddi_post_mpo_present);
-            table.dxgk_ddi_validate_update_alloc_property =
-                Some(dxgk_ddi_validate_update_alloc_property);
+            table.dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay =
+                Some(dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay);
+            table.dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2 =
+                Some(dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2);
+            table.dxgk_ddi_post_multi_plane_overlay_present =
+                Some(dxgk_ddi_post_multi_plane_overlay_present);
+            table.dxgk_ddi_validate_update_allocation_property =
+                Some(dxgk_ddi_validate_update_allocation_property);
             table.dxgk_ddi_control_mode_behavior = Some(dxgk_ddi_control_mode_behavior);
             table.dxgk_ddi_update_monitor_link_info = Some(dxgk_ddi_update_monitor_link_info);
             table.dxgk_ddi_create_hw_context = Some(dxgk_ddi_create_hw_context);
@@ -3924,15 +3943,6 @@ impl DriverInitializationData {
             table.dxgk_ddi_notify_acpi_event = Some(dxgk_ddi_notify_acpi_event);
             table.dxgk_ddi_query_interface = Some(dxgk_ddi_query_interface);
             table.dxgk_ddi_control_etw_logging = Some(dxgk_ddi_control_etw_logging);
-            table.dxgk_ddi_stop_capture = Some(dxgk_ddi_stop_capture);
-            table.dxgk_ddi_format_history_buffer = Some(dxgk_ddi_format_history_buffer);
-            table.dxgk_ddi_set_video_protected_region = Some(dxgk_ddi_set_video_protected_region);
-            table.dxgk_ddi_check_multi_plane_overlay_support3 =
-                Some(dxgk_ddi_check_multi_plane_overlay_support3);
-            table.dxgk_ddi_create_periodic_frame_notification =
-                Some(dxgk_ddi_create_periodic_frame_notification);
-            table.dxgk_ddi_destroy_periodic_frame_notification =
-                Some(dxgk_ddi_destroy_periodic_frame_notification);
             table.dxgk_ddi_collect_diagnostic_info = Some(dxgk_ddi_collect_diagnostic_info);
             table.dxgk_ddi_get_multi_plane_overlay_caps =
                 Some(dxgk_ddi_get_multi_plane_overlay_caps);
@@ -10500,7 +10510,7 @@ unsafe extern "system" fn dxgk_ddi_set_target_analog_copy_protection(
 unsafe extern "system" fn dxgk_ddi_set_target_adjusted_colorimetry(
     _adapter: Pvoid,
     _target_id: u32,
-    _adjusted_colorimetry: u32,
+    _adjusted_colorimetry: Pvoid,
 ) -> NtStatusRaw {
     NtStatus::SUCCESS.raw()
 }
@@ -10744,7 +10754,7 @@ unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support3(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_vid_pn_mpo(
+unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay(
     _adapter: Pvoid,
     args: *const DxgkArgSetVidPnSourceAddressMpo,
 ) -> NtStatusRaw {
@@ -10762,7 +10772,7 @@ unsafe extern "system" fn dxgk_ddi_set_vid_pn_mpo(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_vid_pn_mpo2(
+unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2(
     _adapter: Pvoid,
     args: *const DxgkArgSetVidPnSourceAddressMpo2,
 ) -> NtStatusRaw {
@@ -10780,7 +10790,7 @@ unsafe extern "system" fn dxgk_ddi_set_vid_pn_mpo2(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_post_mpo_present(
+unsafe extern "system" fn dxgk_ddi_post_multi_plane_overlay_present(
     _adapter: Pvoid,
     args: *const DxgkArgPostMultiPlaneOverlayPresent,
 ) -> NtStatusRaw {
@@ -10798,7 +10808,7 @@ unsafe extern "system" fn dxgk_ddi_post_mpo_present(
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_validate_update_alloc_property(
+unsafe extern "system" fn dxgk_ddi_validate_update_allocation_property(
     _adapter: Pvoid,
     args: *const DxgkArgValidateUpdateAllocationProperty,
 ) -> NtStatusRaw {
