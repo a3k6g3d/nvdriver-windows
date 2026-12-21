@@ -85,6 +85,7 @@ use nv_win_abi::wddm::{
 };
 use nv_win_abi::NtStatus;
 use nv_win_core::gpu::chip_arch::ArchFamily;
+use nv_win_core::gpu::display::dcb::{parse_edid_detailed_timings, EdidTiming};
 use nv_win_core::gpu::display::{DisplayEngine, DisplayMode};
 use nv_win_core::gpu::GpuAdapter;
 use nv_win_core::gpu::MmioAccess;
@@ -199,8 +200,11 @@ pub struct DxgkInterface {
         Option<unsafe extern "system" fn(Handle, *mut DxgkArgCbNotifyInterruptData)>,
     /// `+0x88`: `DxgkCbNotifyDpc`
     pub dxgk_cb_notify_dpc: Option<unsafe extern "system" fn(Handle)>,
-    /// `+0x90`: `DxgkCbQueryVidPnInterface`
-    pub dxgk_cb_query_vid_pn_interface: Pvoid,
+    /// `+0x90`: `DxgkCbQueryVidPnInterface` — hands back the
+    /// [`DxgkVidPnInterface`] for a functional VidPN (Wave 17 Part D).
+    pub dxgk_cb_query_vid_pn_interface: Option<
+        unsafe extern "system" fn(DxgkHVIDPN, u32, *mut *const DxgkVidPnInterface) -> NtStatusRaw,
+    >,
     /// `+0x98`: `DxgkCbQueryMonitorInterface`
     pub dxgk_cb_query_monitor_interface: Pvoid,
 }
@@ -261,7 +265,7 @@ impl DxgkInterface {
             _reserved_68_80: [core::ptr::null_mut(); 3],
             dxgk_cb_notify_interrupt: None,
             dxgk_cb_notify_dpc: None,
-            dxgk_cb_query_vid_pn_interface: core::ptr::null_mut(),
+            dxgk_cb_query_vid_pn_interface: None,
             dxgk_cb_query_monitor_interface: core::ptr::null_mut(),
         }
     }
@@ -577,6 +581,52 @@ pub struct DxgkArgIsSupportedVidPn {
     pub _pad: [u8; 7],
 }
 
+/// WDDM `DXGKARG_RECOMMENDFUNCTIONALVIDPN` (48 bytes): two reserved fields,
+/// the output `hRecommendedFunctionalVidPn` handle, a `RequestReason` enum,
+/// and private driver data. Layout verified against the WDK docs
+/// (learn.microsoft.com, _DXGKARG_RECOMMENDFUNCTIONALVIDPN).
+#[repr(C)]
+pub struct DxgkArgRecommendFunctionalVidPn {
+    pub number_of_vid_pn_targets: u32,
+    pub _pad0: u32,
+    pub p_vid_pn_target_prioritization_vector: Pvoid,
+    pub h_recommended_functional_vid_pn: Pvoid,
+    pub request_reason: u32,
+    pub _pad1: u32,
+    pub p_private_driver_data: Pvoid,
+    pub private_driver_data_size: u32,
+    pub _pad2: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgRecommendFunctionalVidPn>() == 48);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgRecommendFunctionalVidPn,
+        h_recommended_functional_vid_pn
+    ) == 16
+);
+const _: () = assert!(offset_of!(DxgkArgRecommendFunctionalVidPn, request_reason) == 24);
+
+/// WDDM `D3DKMDT_VIDPN_PRESENT_PATH` header (first 28 bytes: source, target, importance, transformation).
+/// Used by `DxgkDdiUpdateActiveVidPnPresentPath` to log the present path configuration.
+#[repr(C)]
+pub struct DxgkVidPnPresentPathHeader {
+    pub vid_pn_source_id: u32,
+    pub vid_pn_target_id: u32,
+    pub importance_ordinal: i32,
+    pub scaling: i32,
+    pub scaling_support: u32,
+    pub rotation: i32,
+    pub rotation_support: u32,
+}
+
+const _: () = assert!(size_of::<DxgkVidPnPresentPathHeader>() == 28);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, vid_pn_source_id) == 0);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, vid_pn_target_id) == 4);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, importance_ordinal) == 8);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, scaling) == 12);
+const _: () = assert!(offset_of!(DxgkVidPnPresentPathHeader, rotation) == 20);
+
 /// WDDM `DXGKARG_SETVIDPNSOURCEADDRESS` (`+0x00`: `VidPnSourceId`, `+0x04`: `PrimarySegment`, `+0x08`: `PrimaryAddress`).
 #[repr(C)]
 pub struct DxgkArgSetVidPnSourceAddress {
@@ -624,14 +674,1973 @@ pub struct DxgkArgControlInterrupt3 {
     pub vid_pn_source_id: u32,
 }
 
-/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3` header subset.
+/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY3` (d3dkmddi.h,
+/// 64 bytes on x64): the full MPO3 flip argument. `pp_plates` is an array of
+/// `PlaneCount` pointers to `DxgkMultiplaneOverlayPlane3`.
 #[repr(C)]
 pub struct DxgkArgSetVidPnSourceAddressMpo3 {
     pub vid_pn_source_id: u32,
     pub input_flags: u32,
     pub output_flags: u32,
     pub plane_count: u32,
+    pub pp_planes: *mut *const DxgkMultiplaneOverlayPlane3,
+    pub p_post_composition: Pvoid,
+    pub duration: u64,
+    pub p_hdr_meta_data: Pvoid,
+    pub target_flip_time: i64,
 }
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVidPnSourceAddressMpo3>() == 56);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, pp_planes) == 0x10);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, p_post_composition) == 0x18);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, duration) == 0x20);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, p_hdr_meta_data) == 0x28);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo3, target_flip_time) == 0x30);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES3` (d3dkmddi.h): overlay plane
+/// attributes. Three `RECT`s (16 bytes each: `left`, `top`, `right`, `bottom`
+/// as `i32`), then rotation/blend/color-space/stretch enums, the SDR white
+/// level in nits, and the dirty-rect list.
+#[repr(C)]
+pub struct DxgkMultiplaneOverlayAttributes3 {
+    pub flags: u32,
+    pub src_rect: DxgkRect,
+    pub dst_rect: DxgkRect,
+    pub clip_rect: DxgkRect,
+    pub rotation: u32,
+    pub blend: u32,
+    pub color_space_type: u32,
+    pub stretch_quality: u32,
+    pub sdr_white_level: f32,
+    pub dirty_rect_cnt: u32,
+    pub p_dirty_rects: Pvoid,
+}
+
+/// WDDM `RECT` (windef.h): four signed coordinates.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkRect {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkRect>() == 16);
+const _: () = assert!(core::mem::size_of::<DxgkMultiplaneOverlayAttributes3>() == 88);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayAttributes3, dst_rect) == 20);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE3` (d3dkmddi.h): one overlay plane in
+/// an MPO3 flip. `layer_index` 0 is the top plane; `present_id` is the
+/// per-plane completion identifier; `input_flags`/`output_flags` are the
+/// plane-specific flag unions; `plane_attributes` carries the geometry.
+#[repr(C)]
+pub struct DxgkMultiplaneOverlayPlane3 {
+    pub layer_index: u32,
+    pub present_id: u64,
+    pub input_flags: u32,
+    pub output_flags: u32,
+    pub max_immediate_flip_line: i32,
+    pub context_count: u32,
+    pub pp_context_data: Pvoid,
+    pub driver_private_data_size: u32,
+    pub p_driver_private_data: Pvoid,
+    pub plane_attributes: DxgkMultiplaneOverlayAttributes3,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiplaneOverlayPlane3>() == 144);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, present_id) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, input_flags) == 0x10);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, output_flags) == 0x14);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, max_immediate_flip_line) == 0x18);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiplaneOverlayPlane3, plane_attributes) == 0x38);
+
+/// `DXGK_PLANE_SPECIFIC_INPUT_FLAGS` bits (d3dkmddi.h).
+const PLANE_INPUT_ENABLED: u32 = 1 << 0;
+const PLANE_INPUT_FLIP_IMMEDIATE: u32 = 1 << 1;
+#[allow(dead_code)] // documented for the MPO3 DDI; not consumed yet
+const PLANE_INPUT_FLIP_ON_NEXT_VSYNC: u32 = 1 << 2;
+
+/// `DXGK_PLANE_SPECIFIC_OUTPUT_FLAGS` bits (d3dkmddi.h).
+const PLANE_OUTPUT_FLIP_CONVERTED_TO_IMMEDIATE: u32 = 1 << 0;
+#[allow(dead_code)] // documented for the MPO3 DDI; not consumed yet
+const PLANE_OUTPUT_POST_PRESENT_NEEDED: u32 = 1 << 1;
+#[allow(dead_code)] // documented for the MPO3 DDI; not consumed yet
+const PLANE_OUTPUT_HSYNC_INTERRUPT_COMPLETION: u32 = 1 << 2;
+
+// ── MPO2 structs for DxgkDdiCheckMultiPlaneOverlaySupport2 (slot 95) ─────────
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES2` (88 bytes): MPO2 plane attributes.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayAttributes2 {
+    pub flags: u32,
+    pub src_rect: DxgkRect,
+    pub dst_rect: DxgkRect,
+    pub clip_rect: DxgkRect,
+    pub rotation: u32,
+    pub blend: u32,
+    pub video_frame_format: u32,
+    pub color_space_type: u32,
+    pub stereo_format: u32,
+    pub stereo_left_view_frame0: u32,
+    pub stereo_base_view_frame0: u32,
+    pub stereo_flip_mode: u32,
+    pub stretch_quality: u32,
+    pub reserved1: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayAttributes2>() == 92);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, src_rect) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, dst_rect) == 20);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, clip_rect) == 36);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, rotation) == 52);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, blend) == 56);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, video_frame_format) == 60);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, color_space_type) == 64);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, stereo_format) == 68);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, stereo_left_view_frame0) == 72);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, stereo_base_view_frame0) == 76);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, stereo_flip_mode) == 80);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes2, stretch_quality) == 84);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE_WITH_SOURCE` (104 bytes): MPO2 plane with source.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayPlaneWithSource {
+    pub h_allocation: Pvoid,
+    pub vid_pn_source_id: u32,
+    pub layer_index: u32,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes2,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayPlaneWithSource>() == 112);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlaneWithSource, h_allocation) == 0);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlaneWithSource, vid_pn_source_id) == 8);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlaneWithSource, layer_index) == 12);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlaneWithSource, plane_attributes) == 16);
+
+/// WDDM `DXGK_CHECK_MULTIPLANE_OVERLAY_SUPPORT_RETURN_INFO` (4 bytes): return info union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkCheckMultiPlaneOverlaySupportReturnInfo {
+    pub raw: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkCheckMultiPlaneOverlaySupportReturnInfo>() == 4);
+
+/// WDDM `DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT2` (24 bytes): arg for slot 95.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgCheckMultiPlaneOverlaySupport2 {
+    pub plane_count: u32,
+    pub _pad: u32,
+    pub p_planes: *mut DxgkMultiPlaneOverlayPlaneWithSource,
+    pub supported: i32,
+    pub return_info: DxgkCheckMultiPlaneOverlaySupportReturnInfo,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgCheckMultiPlaneOverlaySupport2>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport2, plane_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport2, p_planes) == 8);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport2, supported) == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport2, return_info) == 20);
+
+// ── Original MPO structs (slot 86: DxgkDdiCheckMultiPlaneOverlaySupport) ──
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_ATTRIBUTES` (84 bytes): original MPO plane attributes.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayAttributes {
+    pub flags: u32,
+    pub src_rect: DxgkRect,
+    pub dst_rect: DxgkRect,
+    pub clip_rect: DxgkRect,
+    pub rotation: u32,
+    pub blend: u32,
+    pub video_frame_format: u32,
+    pub ycbcr_flags: u32,
+    pub stereo_format: u32,
+    pub stereo_left_view_frame0: u32,
+    pub stereo_base_view_frame0: u32,
+    pub stereo_flip_mode: u32,
+    pub stretch_quality: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayAttributes>() == 88);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, flags) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, src_rect) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, dst_rect) == 20);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, clip_rect) == 36);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, rotation) == 52);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, blend) == 56);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, video_frame_format) == 60);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, ycbcr_flags) == 64);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_format) == 68);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_left_view_frame0) == 72);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_base_view_frame0) == 76);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayAttributes, stereo_flip_mode) == 80);
+
+/// WDDM `DXGK_CHECK_MULTIPLANE_OVERLAY_SUPPORT_PLANE` (96 bytes): plane for slot 86.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkCheckMultiPlaneOverlaySupportPlane {
+    pub h_allocation: *mut core::ffi::c_void,
+    pub vid_pn_source_id: u32,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkCheckMultiPlaneOverlaySupportPlane>() == 104);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkCheckMultiPlaneOverlaySupportPlane, h_allocation) == 0);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkCheckMultiPlaneOverlaySupportPlane, vid_pn_source_id) == 8);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkCheckMultiPlaneOverlaySupportPlane, plane_attributes) == 12);
+
+/// WDDM `DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT` (24 bytes): arg for slot 86.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgCheckMultiPlaneOverlaySupport {
+    pub plane_count: u32,
+    pub _pad: u32,
+    pub p_planes: *mut DxgkCheckMultiPlaneOverlaySupportPlane,
+    pub supported: i32,
+    pub return_info: DxgkCheckMultiPlaneOverlaySupportReturnInfo,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgCheckMultiPlaneOverlaySupport>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, plane_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, p_planes) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, supported) == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport, return_info) == 20);
+// ── Slot 81: DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay ──
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE` (120 bytes): plane for slot 81.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayPlane {
+    pub layer_index: u32,
+    pub enabled: i32,
+    pub allocation_segment: u32,
+    pub _pad: u32,
+    pub allocation_address: i64,
+    pub h_allocation: *mut core::ffi::c_void,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayPlane>() == 120);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, layer_index) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, enabled) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, allocation_segment) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, allocation_address) == 16);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, h_allocation) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane, plane_attributes) == 32);
+
+/// WDDM `DXGK_MULTIPLANE_OVERLAY_PLANE2` (128 bytes): plane for slot 98.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMultiPlaneOverlayPlane2 {
+    pub layer_index: u32,
+    pub enabled: i32,
+    pub allocation_segment: u32,
+    pub _pad: u32,
+    pub allocation_address: i64,
+    pub h_allocation: *mut core::ffi::c_void,
+    pub plane_attributes: DxgkMultiPlaneOverlayAttributes2,
+    pub _pad2: [u8; 4],
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMultiPlaneOverlayPlane2>() == 128);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, layer_index) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, enabled) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, allocation_segment) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, allocation_address) == 16);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, h_allocation) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkMultiPlaneOverlayPlane2, plane_attributes) == 32);
+
+/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY` (560 bytes): arg for slot 81.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DxgkArgSetVidPnSourceAddressMpo {
+    pub context_count: u32,
+    pub _pad: u32,
+    pub context: [*mut core::ffi::c_void; 65],
+    pub flags: u32,
+    pub vid_pn_source_id: u32,
+    pub plane_count: u32,
+    pub _pad2: u32,
+    pub p_planes: *mut DxgkMultiPlaneOverlayPlane,
+    pub duration: u32,
+    pub _pad3: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVidPnSourceAddressMpo>() == 560);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, context_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, context) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, flags) == 528);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, vid_pn_source_id) == 532);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, plane_count) == 536);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, p_planes) == 544);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo, duration) == 552);
+
+/// WDDM `DXGKARG_SETVIDPNSOURCEADDRESSWITHMULTIPLANEOVERLAY2` (560 bytes): arg for slot 98.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct DxgkArgSetVidPnSourceAddressMpo2 {
+    pub context_count: u32,
+    pub _pad: u32,
+    pub context: [*mut core::ffi::c_void; 65],
+    pub flags: u32,
+    pub vid_pn_source_id: u32,
+    pub plane_count: u32,
+    pub _pad2: u32,
+    pub p_planes: *mut DxgkMultiPlaneOverlayPlane2,
+    pub duration: u32,
+    pub _pad3: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVidPnSourceAddressMpo2>() == 560);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, context_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, context) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, flags) == 528);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, vid_pn_source_id) == 532);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, plane_count) == 536);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, p_planes) == 544);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVidPnSourceAddressMpo2, duration) == 552);
+
+// ── Slot 106: DxgkDdiPostMultiPlaneOverlayPresent ──
+
+/// WDDM `DXGKARG_POSTMULTIPLANEOVERLAYPRESENT` (24 bytes): arg for slot 106.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgPostMultiPlaneOverlayPresent {
+    pub vid_pn_target_id: u32,
+    pub physical_adapter_mask: u32,
+    pub layer_index: u32,
+    pub _pad: u32,
+    pub present_id: u64,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgPostMultiPlaneOverlayPresent>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, vid_pn_target_id) == 0);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, physical_adapter_mask) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, layer_index) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgPostMultiPlaneOverlayPresent, present_id) == 16);
+
+// ── Slot 107: DxgkDdiValidateUpdateAllocationProperty ──
+
+/// WDDM `DXGKARG_VALIDATEUPDATEALLOCPROPERTY` (24 bytes): arg for slot 107.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgValidateUpdateAllocationProperty {
+    pub h_allocation: *mut core::ffi::c_void,
+    pub supported_segment_set: u32,
+    pub preferred_segment: u32,
+    pub flags: u32,
+    pub property_mask_value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgValidateUpdateAllocationProperty>() == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, h_allocation) == 0);
+const _: () = assert!(
+    core::mem::offset_of!(
+        DxgkArgValidateUpdateAllocationProperty,
+        supported_segment_set
+    ) == 8
+);
+const _: () = assert!(
+    core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, preferred_segment) == 12
+);
+const _: () = assert!(core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, flags) == 16);
+const _: () = assert!(
+    core::mem::offset_of!(DxgkArgValidateUpdateAllocationProperty, property_mask_value) == 20
+);
+
+// ── Slot 108: DxgkDdiControlModeBehavior ──
+
+/// WDDM `DXGK_MODE_BEHAVIOR_FLAGS` (4 bytes): mode behavior flags union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkModeBehaviorFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkModeBehaviorFlags>() == 4);
+
+/// WDDM `DXGKARG_CONTROLMODEBEHAVIOR` (12 bytes): control mode behavior arguments.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgControlModeBehavior {
+    pub request: DxgkModeBehaviorFlags,
+    pub satisfied: DxgkModeBehaviorFlags,
+    pub not_satisfied: DxgkModeBehaviorFlags,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgControlModeBehavior>() == 12);
+const _: () = assert!(core::mem::offset_of!(DxgkArgControlModeBehavior, request) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgControlModeBehavior, satisfied) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkArgControlModeBehavior, not_satisfied) == 8);
+
+// ── Slot 109: DxgkDdiUpdateMonitorLinkInfo ──
+
+/// WDDM `DXGK_MONITORLINKINFO_USAGEHINTS` (4 bytes): usage hints union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorLinkInfoUsageHints {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMonitorLinkInfoUsageHints>() == 4);
+
+/// WDDM `DXGK_MONITORLINKINFO_CAPABILITIES` (4 bytes): capabilities union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorLinkInfoCapabilities {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMonitorLinkInfoCapabilities>() == 4);
+
+/// WDK `D3DKMDT_WIRE_FORMAT_AND_PREFERENCE` (4 bytes): wire format and preference union.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkWireFormatAndPreference {
+    pub value: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkWireFormatAndPreference>() == 4);
+
+/// WDDM `DXGK_MONITORLINKINFO` (12 bytes): monitor link info.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorLinkInfo {
+    pub usage_hints: DxgkMonitorLinkInfoUsageHints,
+    pub capabilities: DxgkMonitorLinkInfoCapabilities,
+    pub dithering_support: DxgkWireFormatAndPreference,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkMonitorLinkInfo>() == 12);
+const _: () = assert!(core::mem::offset_of!(DxgkMonitorLinkInfo, usage_hints) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkMonitorLinkInfo, capabilities) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkMonitorLinkInfo, dithering_support) == 8);
+
+/// WDDM `DXGKARG_UPDATEMONITORLINKINFO` (16 bytes): update monitor link info arguments.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgUpdateMonitorLinkInfo {
+    pub video_present_target_id: u32,
+    pub monitor_link_info: DxgkMonitorLinkInfo,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgUpdateMonitorLinkInfo>() == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgUpdateMonitorLinkInfo, video_present_target_id) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgUpdateMonitorLinkInfo, monitor_link_info) == 4);
+
+// ── Slot 88: DxgkDdiFormatHistoryBuffer ──
+
+/// WDDM `DXGKARG_HISTORYBUFFERPRECISION` (4 bytes): precision for history buffer formatting.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkHistoryBufferPrecision {
+    pub precision_bits: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkHistoryBufferPrecision>() == 4);
+
+/// WDDM `DXGKARG_FORMATHISTORYBUFFER` (40 bytes): arg for slot 88.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgFormatHistoryBuffer {
+    pub p_history_buffer: *mut core::ffi::c_void,
+    pub history_buffer_size: u32,
+    pub _pad: u32,
+    pub p_formatted_buffer: *mut core::ffi::c_void,
+    pub formatted_buffer_size: u32,
+    pub num_timestamps: u32,
+    pub precision: DxgkHistoryBufferPrecision,
+    pub offset: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgFormatHistoryBuffer>() == 40);
+const _: () = assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, p_history_buffer) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, history_buffer_size) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, p_formatted_buffer) == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, formatted_buffer_size) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, num_timestamps) == 28);
+const _: () = assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, precision) == 32);
+const _: () = assert!(core::mem::offset_of!(DxgkArgFormatHistoryBuffer, offset) == 36);
+
+// ── Slot 104: DxgkDdiCheckMultiPlaneOverlaySupport3 ──
+
+/// WDDM `DXGKARG_CHECKMULTIPLANEOVERLAYSUPPORT3` (40 bytes): arg for slot 104.
+/// Pointee arrays typed as raw double pointers (stubs never deref them).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgCheckMultiPlaneOverlaySupport3 {
+    pub plane_count: u32,
+    pub _pad: u32,
+    pub pp_planes: *mut *mut core::ffi::c_void,
+    pub post_composition_count: u32,
+    pub _pad2: u32,
+    pub pp_post_composition: *mut *mut core::ffi::c_void,
+    pub supported: i32,
+    pub return_info: DxgkCheckMultiPlaneOverlaySupportReturnInfo,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgCheckMultiPlaneOverlaySupport3>() == 40);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport3, plane_count) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport3, pp_planes) == 8);
+const _: () = assert!(
+    core::mem::offset_of!(
+        DxgkArgCheckMultiPlaneOverlaySupport3,
+        post_composition_count
+    ) == 16
+);
+const _: () = assert!(
+    core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport3, pp_post_composition) == 24
+);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport3, supported) == 32);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgCheckMultiPlaneOverlaySupport3, return_info) == 36);
+
+/// WDDM `DXGKARG_CREATEOVERLAY` (88 bytes): arg for slot 49.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgCreateOverlay {
+    pub vid_pn_source_id: u32,
+    pub _pad: u32,
+    pub overlay_info: DxgkOverlayInfo,
+    pub h_overlay: *mut core::ffi::c_void,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgCreateOverlay>() == 88);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, vid_pn_source_id) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, overlay_info) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgCreateOverlay, h_overlay) == 80);
+
+/// WDDM `DXGKARG_RENDERGDI` (72 bytes): arg for slot 89.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgRenderGdi {
+    pub p_command: *const core::ffi::c_void,
+    pub command_length: u32,
+    pub _pad0: u32,
+    pub p_dma_buffer: *mut core::ffi::c_void,
+    pub dma_buffer_gpu_virtual_address: u64,
+    pub dma_size: u32,
+    pub _pad1: u32,
+    pub p_dma_buffer_private_data: *mut core::ffi::c_void,
+    pub dma_buffer_private_data_size: u32,
+    pub _pad2: u32,
+    pub p_allocation_list: *mut core::ffi::c_void,
+    pub allocation_list_size: u32,
+    pub multipass_offset: u32,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgRenderGdi>() == 72);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_command) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, command_length) == 8);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_dma_buffer) == 16);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_buffer_gpu_virtual_address) == 24);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_size) == 32);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_dma_buffer_private_data) == 40);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, dma_buffer_private_data_size) == 48);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, p_allocation_list) == 56);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, allocation_list_size) == 64);
+const _: () = assert!(core::mem::offset_of!(DxgkArgRenderGdi, multipass_offset) == 68);
+
+/// WDDM `DXGKARG_SETVIDEOPROTECTEDREGION` (48 bytes): arg for slot 103.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgSetVideoProtectedRegion {
+    pub physical_adapter_index: u32,
+    pub segment_index: u32,
+    pub vpr_index: u32,
+    pub _pad: u32,
+    pub current_start_offset: usize,
+    pub current_size: usize,
+    pub new_start_offset: usize,
+    pub new_size: usize,
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgSetVideoProtectedRegion>() == 48);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, physical_adapter_index) == 0);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, segment_index) == 4);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, vpr_index) == 8);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, current_start_offset) == 16);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, current_size) == 24);
+const _: () =
+    assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, new_start_offset) == 32);
+const _: () = assert!(core::mem::offset_of!(DxgkArgSetVideoProtectedRegion, new_size) == 40);
+
+/// WDDM `D3DKMDT_HMONITORSOURCEMODESET` — an opaque handle for the OS-owned
+/// monitor source mode set (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHMonitorSourceModeSet = *mut core::ffi::c_void;
+
+/// WDDM `D3DDDI_RATIONAL` (`+0x00`: `Numerator`, `+0x04`: `Denominator`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkRational {
+    pub numerator: u32,
+    pub denominator: u32,
+}
+
+/// WDDM `D3DKMDT_2DREGION` (`+0x00`: `cx`, `+0x04`: `cy`).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct Dxgk2DRegion {
+    pub cx: u32,
+    pub cy: u32,
+}
+
+/// WDDM `D3DKMDT_VIDEO_SIGNAL_INFO` — the full 56-byte layout (x64).
+/// `+0x00`: `VideoStandard`, `+0x04`: `TotalSize`, `+0x08`: `ActiveSize`,
+/// `+0x10`: `VSyncFreq`, `+0x18`: `HSyncFreq`, `+0x28`: `PixelRate` (`SIZE_T`,
+/// 4 bytes of C padding after `HSyncFreq`), `+0x30`: the `ScanLineOrdering`
+/// union (bitfield form for WDDM 1.3+).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkVideoSignalInfo {
+    pub video_standard: u32,
+    pub total_size: Dxgk2DRegion,
+    pub active_size: Dxgk2DRegion,
+    pub vsync_freq: DxgkRational,
+    pub hsync_freq: DxgkRational,
+    pub pixel_rate: usize,
+    /// Union: `AdditionalSignalInfo.ScanLineOrdering` (3-bit) |
+    /// `VSyncFreqDivider` (6-bit) | `Reserved` (23-bit), or the plain
+    /// `ScanLineOrdering` enum. Progressive = 1.
+    pub scanline_ordering_bits: u32,
+    pub _pad: u32,
+}
+
+/// `SIZE_T` forces 8-byte alignment, so C pads 4 bytes after `HSyncFreq`:
+/// `PixelRate` lands at `+0x28` and the union at `+0x30` (total 56).
+const _: () = assert!(size_of::<DxgkVideoSignalInfo>() == 56);
+const _: () = assert!(offset_of!(DxgkVideoSignalInfo, pixel_rate) == 0x28);
+const _: () = assert!(offset_of!(DxgkVideoSignalInfo, scanline_ordering_bits) == 0x30);
+
+/// WDDM `D3DKMDT_MONITOR_SOURCE_MODE` — the full 96-byte layout (x64).
+/// `+0x00`: `Id`, `+0x08`: `VideoSignalInfo` (C pads 4 bytes after `Id`: the
+/// signal struct is 8-byte aligned through its `SIZE_T` `PixelRate`),
+/// `+0x40`: `ColorBasis`, `+0x44`: `ColorCoeffDynamicRanges`, `+0x54`:
+/// `Origin`, `+0x58`: `Preference`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkMonitorSourceMode {
+    pub id: u32,
+    pub video_signal_info: DxgkVideoSignalInfo,
+    pub color_basis: u32,
+    pub color_coeff_dynamic_ranges: [u32; 4],
+    pub origin: u32,
+    pub preference: u32,
+}
+
+const _: () = assert!(size_of::<DxgkMonitorSourceMode>() == 96);
+const _: () = assert!(offset_of!(DxgkMonitorSourceMode, video_signal_info) == 8);
+const _: () = assert!(offset_of!(DxgkMonitorSourceMode, color_basis) == 0x40);
+const _: () = assert!(offset_of!(DxgkMonitorSourceMode, origin) == 0x54);
+const _: () = assert!(offset_of!(DxgkMonitorSourceMode, preference) == 0x58);
+
+/// WDDM `DXGK_MONITORSOURCEMODESET_INTERFACE` — the seven callbacks dxgkrnl
+/// hands the driver in `RecommendMonitorModes` (no `Version` field; verified
+/// against the MSDN ddi page and the ReactOS `d3dkmddi.h`).
+#[repr(C)]
+pub struct DxgkMonitorSourceModeSetInterface {
+    pub pfn_get_num_modes:
+        Option<unsafe extern "system" fn(DxgkHMonitorSourceModeSet, *mut usize) -> NtStatusRaw>,
+    pub pfn_acquire_preferred_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHMonitorSourceModeSet,
+            *mut *const DxgkMonitorSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_acquire_first_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHMonitorSourceModeSet,
+            *mut *const DxgkMonitorSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_acquire_next_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHMonitorSourceModeSet,
+            *const DxgkMonitorSourceMode,
+            *mut *const DxgkMonitorSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_create_new_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHMonitorSourceModeSet,
+            *mut *mut DxgkMonitorSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_add_mode: Option<
+        unsafe extern "system" fn(
+            DxgkHMonitorSourceModeSet,
+            *const DxgkMonitorSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_release_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHMonitorSourceModeSet,
+            *const DxgkMonitorSourceMode,
+        ) -> NtStatusRaw,
+    >,
+}
+
+/// WDDM `DXGKARG_RECOMMENDMONITORMODES` (`+0x00`: `VideoPresentTargetId`,
+/// `+0x08`: `hMonitorSourceModeSet`, `+0x10`: `pMonitorSourceModeSetInterface`).
+#[repr(C)]
+pub struct DxgkArgRecommendMonitorModes {
+    pub video_present_target_id: u32,
+    pub _pad: u32,
+    pub h_monitor_source_mode_set: DxgkHMonitorSourceModeSet,
+    pub p_monitor_source_mode_set_interface: *const DxgkMonitorSourceModeSetInterface,
+}
+
+const _: () = assert!(size_of::<DxgkArgRecommendMonitorModes>() == 24);
+const _: () = assert!(offset_of!(DxgkArgRecommendMonitorModes, h_monitor_source_mode_set) == 8);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgRecommendMonitorModes,
+        p_monitor_source_mode_set_interface
+    ) == 0x10
+);
+
+/// `D3DKMDT_VIDEO_SIGNAL_STANDARD::D3DKMDT_VSS_OTHER`
+const VSS_OTHER: u32 = 255;
+/// `D3DDDI_SCANLINEORDERING::D3DDDI_SCANLINEORDERING_PROGRESSIVE`
+const SCANLINE_PROGRESSIVE: u32 = 1;
+/// `D3DKMDT_COLOR_BASIS::D3DKMDT_CB_SRGB`
+const CB_SRGB: u32 = 2;
+/// `D3DKMDT_MONITOR_CAPABILITIES_ORIGIN::D3DKMDT_MCO_DRIVER`
+const MCO_DRIVER: u32 = 5;
+/// `D3DKMDT_MODE_PREFERENCE::D3DKMDT_MP_PREFERRED`
+const MP_PREFERRED: u32 = 1;
+/// `D3DKMDT_MODE_PREFERENCE::D3DKMDT_MP_NOTPREFERRED`
+const MP_NOTPREFERRED: u32 = 2;
+
+// ---------------------------------------------------------------------------
+// Wave 17 Part D: VidPN source mode set plumbing (honest CommitVidPn).
+// Layouts verified against the ReactOS WDK copies kept in `target/`
+// (`d3dkmdt_ros8.h`, `d3dkmddi_ros8.h`) and the MSDN ddi pages.
+// ---------------------------------------------------------------------------
+
+/// WDDM `D3DKMDT_HVIDPN` (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHVIDPN = *mut core::ffi::c_void;
+/// WDDM `D3DKMDT_HVIDPNSOURCEMODESET` (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHVidPnSourceModeSet = *mut core::ffi::c_void;
+/// WDDM `D3DKMDT_HVIDPNTOPOLOGY` (a `DECLARE_HANDLE`: pointer-sized).
+pub type DxgkHVIDPNTopology = *mut core::ffi::c_void;
+
+/// WDDM `DXGKARG_RECOMMENDVIDPNTOPOLOGY` (`+0x00`: `hVidPnTopology`).
+#[repr(C)]
+pub struct DxgkArgRecommendVidPnTopology {
+    pub h_vid_pn_topology: DxgkHVIDPNTopology,
+}
+
+const _: () = assert!(size_of::<DxgkArgRecommendVidPnTopology>() == 8);
+const _: () = assert!(offset_of!(DxgkArgRecommendVidPnTopology, h_vid_pn_topology) == 0);
+
+/// WDDM `D3DKMDT_VIDPN_HW_CAPABILITY` — 32-bit bitfield:
+/// bit 0: DriverRotation, bit 1: DriverScaling, bit 2: DriverCloning,
+/// bit 3: DriverColorConvert, bit 4: DriverLinkedAdapaterOutput,
+/// bit 5: DriverRemoteDisplay, bits 6-31: Reserved.
+pub type DxgkVidPnHWCaps = u32;
+
+/// WDDM `DXGKARG_QUERYVIDPNHWCAPABILITY` (`+0x00`: `hFunctionalVidPn`,
+/// `+0x08`: `SourceId`, `+0x0c`: `TargetId`, `+0x10`: `VidPnHWCaps`).
+#[repr(C)]
+pub struct DxgkArgQueryVidPnHWCaps {
+    pub h_functional_vid_pn: DxgkHVIDPN,
+    pub source_id: u32,
+    pub target_id: u32,
+    pub vid_pn_hw_caps: DxgkVidPnHWCaps,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryVidPnHWCaps>() == 24);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, h_functional_vid_pn) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, source_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, target_id) == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryVidPnHWCaps, vid_pn_hw_caps) == 16);
+
+/// WDDM `DXGKARG_QUERYCURRENTFENCE` (12 bytes: `CurrentFence` u32 [out]
+/// `+0x00`, `NodeOrdinal` u32 [in] `+0x04`, `EngineOrdinal` u32 [in] `+0x08`).
+#[repr(C)]
+pub struct DxgkArgQueryCurrentFence {
+    pub current_fence: u32,
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryCurrentFence>() == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, current_fence) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, node_ordinal) == 4);
+const _: () = assert!(offset_of!(DxgkArgQueryCurrentFence, engine_ordinal) == 8);
+
+/// WDDM `DXGKARG_RESETENGINE` (`+0x00`: `NodeOrdinal` [in],
+/// `+0x04`: `EngineOrdinal` [in], `+0x08`: `LastAbortedFenceId` [out]).
+#[repr(C)]
+pub struct DxgkArgResetEngine {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub last_aborted_fence_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgResetEngine>() == 12);
+const _: () = assert!(offset_of!(DxgkArgResetEngine, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgResetEngine, engine_ordinal) == 4);
+const _: () = assert!(offset_of!(DxgkArgResetEngine, last_aborted_fence_id) == 8);
+
+/// WDDM `DXGKARG_QUERYDEPENDENTENGINEGROUP` (16 bytes): the node and engine
+/// whose dependent node ordinal mask is requested, and the `ULONGLONG` mask
+/// the miniport fills in at `+0x08` (a bit set for each node the engine
+/// depends on).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgQueryDependentEngineGroup {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub dependent_node_ordinal_mask: u64,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryDependentEngineGroup>() == 16);
+const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryDependentEngineGroup, engine_ordinal) == 4);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgQueryDependentEngineGroup,
+        dependent_node_ordinal_mask
+    ) == 8
+);
+
+/// WDDM `DXGKARG_QUERYENGINESTATUS` (12 bytes): the node and engine whose
+/// progress is queried, and the `DXGK_ENGINESTATUS` the miniport fills in.
+/// `DXGK_ENGINESTATUS` is a 4-byte union of `{Responsive:1, Reserved:31}` and
+/// `Value:u32`, so it is modelled as a plain `u32` here.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgQueryEngineStatus {
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+    pub engine_status: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryEngineStatus>() == 12);
+const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, node_ordinal) == 0);
+const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, engine_ordinal) == 4);
+const _: () = assert!(offset_of!(DxgkArgQueryEngineStatus, engine_status) == 8);
+
+/// `DXGK_ENGINESTATUS.Responsive` bit (bit 0 of the union `Value`).
+const DXGK_ENGINESTATUS_RESPONSIVE: u32 = 1;
+
+/// WDDM `DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA` (56 bytes): the standard
+/// allocation type, a union of creation-data pointers, allocation and resource
+/// private-driver-data buffers with their sizes, and the physical adapter index.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkArgGetStandardAllocationDriverData {
+    pub standard_allocation_type: u32,
+    pub _pad0: u32,
+    pub p_create_data: *mut core::ffi::c_void,
+    pub p_allocation_private_driver_data: *mut core::ffi::c_void,
+    pub allocation_private_driver_data_size: u32,
+    pub _pad1: u32,
+    pub p_resource_private_driver_data: *mut core::ffi::c_void,
+    pub resource_private_driver_data_size: u32,
+    pub physical_adapter_index: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgGetStandardAllocationDriverData>() == 48);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        standard_allocation_type
+    ) == 0
+);
+const _: () = assert!(offset_of!(DxgkArgGetStandardAllocationDriverData, p_create_data) == 8);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        p_allocation_private_driver_data
+    ) == 16
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        allocation_private_driver_data_size
+    ) == 24
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        p_resource_private_driver_data
+    ) == 32
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        resource_private_driver_data_size
+    ) == 40
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgGetStandardAllocationDriverData,
+        physical_adapter_index
+    ) == 44
+);
+
+/// WDDM `DXGKARG_CANCELCOMMAND` (slot 78, `DxgkDdiCancelCommand`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L2812-2844.
+/// Total size: 112 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgCancelCommand {
+    h_context: *mut c_void,
+    p_dma_buffer: *mut c_void,
+    dma_buffer_size: u32,
+    dma_buffer_submission_start_offset: u32,
+    dma_buffer_submission_end_offset: u32,
+    _pad0: u32,
+    p_dma_buffer_private_data: *mut c_void,
+    dma_buffer_private_data_size: u32,
+    dma_buffer_private_data_submission_start_offset: u32,
+    dma_buffer_private_data_submission_end_offset: u32,
+    _pad1: u32,
+    p_allocation_list: *const c_void,
+    allocation_list_size: u32,
+    _pad2: u32,
+    p_patch_location_list: *const c_void,
+    patch_location_list_size: u32,
+    patch_location_list_submission_start: u32,
+    patch_location_list_submission_length: u32,
+    _pad3: u32,
+    dma_buffer_virtual_address: u64,
+    dma_buffer_umd_private_data_size: u32,
+    _pad4: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgCancelCommand>() == 112);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, h_context) == 0);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_dma_buffer) == 8);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_size) == 16);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_submission_start_offset) == 20);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_submission_end_offset) == 24);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_dma_buffer_private_data) == 32);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_private_data_size) == 40);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgCancelCommand,
+        dma_buffer_private_data_submission_start_offset
+    ) == 44
+);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgCancelCommand,
+        dma_buffer_private_data_submission_end_offset
+    ) == 48
+);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_allocation_list) == 56);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, allocation_list_size) == 64);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, p_patch_location_list) == 72);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, patch_location_list_size) == 80);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, patch_location_list_submission_start) == 84);
+const _: () =
+    assert!(offset_of!(DxgkArgCancelCommand, patch_location_list_submission_length) == 88);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_virtual_address) == 96);
+const _: () = assert!(offset_of!(DxgkArgCancelCommand, dma_buffer_umd_private_data_size) == 104);
+
+/// WDDM `DXGKARG_SETTARGETCONTENTTYPE` (slot 121, `DxgkDdiSetTargetContentType`).
+///
+/// Layout: {TargetId u32@0, ContentType u32@4} = 8 bytes.
+#[repr(C)]
+pub struct DxgkArgSetTargetContentType {
+    pub target_id: u32,
+    pub content_type: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTargetContentType>() == 8);
+const _: () = assert!(offset_of!(DxgkArgSetTargetContentType, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTargetContentType, content_type) == 4);
+
+/// WDDM `DXGKARG_SETTARGETANALOGCOPYPROTECTION` (slot 122, `DxgkDdiSetTargetAnalogCopyProtection`).
+///
+/// Layout: {TargetId u32@0, CopyProtectionType u32@4, APSTriggerBits u32@8, CopyProtectionSupport u32@12} = 16 bytes.
+#[repr(C)]
+pub struct DxgkArgSetTargetAnalogCopyProtection {
+    pub target_id: u32,
+    pub copy_protection_type: u32,
+    pub aps_trigger_bits: u32,
+    pub copy_protection_support: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTargetAnalogCopyProtection>() == 16);
+const _: () = assert!(offset_of!(DxgkArgSetTargetAnalogCopyProtection, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTargetAnalogCopyProtection, copy_protection_type) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetTargetAnalogCopyProtection, aps_trigger_bits) == 8);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgSetTargetAnalogCopyProtection,
+        copy_protection_support
+    ) == 12
+);
+
+/// WDDM `DXGKARG_DISPLAYDETECTCONTROL` (slot 124, `DxgkDdiDisplayDetectControl`).
+///
+/// Layout: {TargetId u32@0, Type u32@4, NonDestructiveOnly u32@8, Reserved u32@12} = 16 bytes.
+#[repr(C)]
+pub struct DxgkArgDisplayDetectControl {
+    pub target_id: u32,
+    pub detect_type: u32,
+    pub non_destructive_only: u32,
+    pub reserved: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgDisplayDetectControl>() == 16);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, detect_type) == 4);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, non_destructive_only) == 8);
+const _: () = assert!(offset_of!(DxgkArgDisplayDetectControl, reserved) == 12);
+
+/// WDDM `DXGK_CONNECTION_CHANGE` (slot 125, `DxgkDdiQueryConnectionChange`).
+///
+/// Layout: {ConnectionChangeId u64@0, bitfield(TargetId:24, ConnectionStatus:4, Reserved:4) u32@8,
+///          union(BaseTargetType u32, NewTargetId u32)@12, pad u32@20} = 24 bytes.
+#[repr(C)]
+pub struct DxgkConnectionChange {
+    pub connection_change_id: u64,
+    pub target_id: u32, // bitfield: TargetId:24, ConnectionStatus:4, Reserved:4
+    pub base_target_type: u32, // union member
+    pub new_target_id: u32, // union member
+    pub _pad: u32,
+}
+
+const _: () = assert!(size_of::<DxgkConnectionChange>() == 24);
+const _: () = assert!(offset_of!(DxgkConnectionChange, connection_change_id) == 0);
+const _: () = assert!(offset_of!(DxgkConnectionChange, target_id) == 8);
+const _: () = assert!(offset_of!(DxgkConnectionChange, base_target_type) == 12);
+const _: () = assert!(offset_of!(DxgkConnectionChange, new_target_id) == 16);
+const _: () = assert!(offset_of!(DxgkConnectionChange, _pad) == 20);
+
+/// WDDM `DXGKARG_QUERYCONNECTIONCHANGE` (slot 125, `DxgkDdiQueryConnectionChange`).
+///
+/// Layout: {ConnectionChange DxgkConnectionChange} = 24 bytes.
+#[repr(C)]
+pub struct DxgkArgQueryConnectionChange {
+    pub connection_change: DxgkConnectionChange,
+}
+
+const _: () = assert!(size_of::<DxgkArgQueryConnectionChange>() == 24);
+const _: () = assert!(offset_of!(DxgkArgQueryConnectionChange, connection_change) == 0);
+
+/// WDDM `DXGK_PRE_START_INFO` (slot 126, `DxgkDdiExchangePreStartInfo`).
+///
+/// Layout: union {struct {UINT ReservedIn}; UINT Input} @0,
+///         union {struct {UINT SupportPreserveBootDisplay:1, IsUEFIFrameBufferCpuAccessibleDuringStartup:1, ReservedOut:30}; UINT Output} @4.
+/// Total: 8 bytes (two u32s).
+#[repr(C)]
+pub struct DxgkPreStartInfo {
+    pub input: u32,
+    pub output: u32,
+}
+
+const _: () = assert!(size_of::<DxgkPreStartInfo>() == 8);
+const _: () = assert!(offset_of!(DxgkPreStartInfo, input) == 0);
+const _: () = assert!(offset_of!(DxgkPreStartInfo, output) == 4);
+
+/// WDDM `DXGKARG_STOPCAPTURE` (slot 47, `DxgkDdiStopCapture`).
+///
+/// Layout: {hAllocation HANDLE@0} = 8 bytes.
+#[repr(C)]
+pub struct DxgkArgStopCapture {
+    pub h_allocation: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgStopCapture>() == 8);
+const _: () = assert!(offset_of!(DxgkArgStopCapture, h_allocation) == 0);
+
+/// WDDM `DXGKARG_SWITCHTOHWCONTEXTLIST` (slot 115, `DxgkDdiSwitchToHwContextList`).
+///
+/// Layout: {hHwContextFirst HANDLE@0, hHwContextSecond HANDLE@8, NodeOrdinal UINT@16, EngineOrdinal UINT@20}.
+/// Total: 24 bytes.
+#[repr(C)]
+pub struct DxgkArgSwitchToHwContextList {
+    pub h_hw_context_first: *mut c_void,
+    pub h_hw_context_second: *mut c_void,
+    pub node_ordinal: u32,
+    pub engine_ordinal: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSwitchToHwContextList>() == 24);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, h_hw_context_first) == 0);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, h_hw_context_second) == 8);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, node_ordinal) == 16);
+const _: () = assert!(offset_of!(DxgkArgSwitchToHwContextList, engine_ordinal) == 20);
+
+/// WDDM `DXGKARG_CREATEPERIODICFRAMENOTIFICATION` (slot 117, `DxgkDdiCreatePeriodicFrameNotification`).
+///
+/// Layout: {hAdapter HANDLE@0, VidPnTargetId u32@8, Time u64@16, NotificationID u32@24, hNotification HANDLE@32}.
+/// Total: 40 bytes.
+#[repr(C)]
+pub struct DxgkArgCreatePeriodicFrameNotification {
+    pub h_adapter: *mut c_void,
+    pub vid_pn_target_id: u32,
+    pub _pad0: u32,
+    pub time: u64,
+    pub notification_id: u32,
+    pub _pad1: u32,
+    pub h_notification: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgCreatePeriodicFrameNotification>() == 40);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, h_adapter) == 0);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, vid_pn_target_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, time) == 16);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, notification_id) == 24);
+const _: () = assert!(offset_of!(DxgkArgCreatePeriodicFrameNotification, h_notification) == 32);
+
+/// WDDM `DXGKARG_DESTROYPERIODICFRAMENOTIFICATION` (slot 118, `DxgkDdiDestroyPeriodicFrameNotification`).
+///
+/// Layout: {hNotification HANDLE@0, hAdapter HANDLE@8}.
+/// Total: 16 bytes.
+#[repr(C)]
+pub struct DxgkArgDestroyPeriodicFrameNotification {
+    pub h_notification: *mut c_void,
+    pub h_adapter: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgDestroyPeriodicFrameNotification>() == 16);
+const _: () = assert!(offset_of!(DxgkArgDestroyPeriodicFrameNotification, h_notification) == 0);
+const _: () = assert!(offset_of!(DxgkArgDestroyPeriodicFrameNotification, h_adapter) == 8);
+
+/// WDDM `DXGK_DISPLAY_INFORMATION` (slot 75, `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`).
+///
+/// Layout: Width u32@0, Height u32@4, Pitch u32@8, ColorFormat u32@12,
+///         PhysicAddress i64@16, TargetId u32@24, AcpiId u32@28.
+/// Total: 32 bytes.
+#[repr(C)]
+pub struct DxgkDisplayInformation {
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub color_format: u32,
+    pub physic_address: i64,
+    pub target_id: u32,
+    pub acpi_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkDisplayInformation>() == 32);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, width) == 0);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, height) == 4);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, pitch) == 8);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, color_format) == 12);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, physic_address) == 16);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, target_id) == 24);
+const _: () = assert!(offset_of!(DxgkDisplayInformation, acpi_id) == 28);
+
+/// WDDM `DXGKARG_SYSTEM_DISPLAY_ENABLE_FLAGS` (slot 76, `DxgkDdiSystemDisplayEnable`).
+///
+/// Layout: union {struct {UINT Reserved:32}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkArgSystemDisplayEnableFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSystemDisplayEnableFlags>() == 4);
+
+/// WDDM `DXGK_OVERLAYINFO` (slots 55-57, `DxgkDdiUpdateOverlay`/`FlipOverlay`/`DestroyOverlay`).
+///
+/// Layout: h_allocation *mut c_void@0, physical_address i64@8, segment_id u32@16,
+///         dst_rect DxgkRect@20, src_rect DxgkRect@36, _pad0 u32@52,
+///         p_private_driver_data *mut c_void@56, private_driver_data_size u32@64, _pad1 u32@68.
+/// Total: 72 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkOverlayInfo {
+    pub h_allocation: *mut c_void,
+    pub physical_address: i64,
+    pub segment_id: u32,
+    pub dst_rect: DxgkRect,
+    pub src_rect: DxgkRect,
+    pub _pad0: u32,
+    pub p_private_driver_data: *mut c_void,
+    pub private_driver_data_size: u32,
+    pub _pad1: u32,
+}
+
+const _: () = assert!(size_of::<DxgkOverlayInfo>() == 72);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, h_allocation) == 0);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, physical_address) == 8);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, segment_id) == 16);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, dst_rect) == 20);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, src_rect) == 36);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, _pad0) == 52);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, p_private_driver_data) == 56);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, private_driver_data_size) == 64);
+const _: () = assert!(offset_of!(DxgkOverlayInfo, _pad1) == 68);
+
+/// WDDM `DXGKARG_UPDATEOVERLAY` (slot 55, `DxgkDdiUpdateOverlay`).
+///
+/// Layout: overlay_info DxgkOverlayInfo@0.
+/// Total: 72 bytes.
+#[repr(C)]
+pub struct DxgkArgUpdateOverlay {
+    pub overlay_info: DxgkOverlayInfo,
+}
+
+const _: () = assert!(size_of::<DxgkArgUpdateOverlay>() == 72);
+const _: () = assert!(offset_of!(DxgkArgUpdateOverlay, overlay_info) == 0);
+
+/// WDDM `DXGKARG_FLIPOVERLAY` (slot 56, `DxgkDdiFlipOverlay`).
+///
+/// Layout: h_source *mut c_void@0, src_physical_address i64@8, src_segment_id u32@16,
+///         _pad0 u32@20, p_private_driver_data *mut c_void@24,
+///         private_driver_data_size u32@32, _pad1 u32@36.
+/// Total: 40 bytes.
+#[repr(C)]
+pub struct DxgkArgFlipOverlay {
+    pub h_source: *mut c_void,
+    pub src_physical_address: i64,
+    pub src_segment_id: u32,
+    pub _pad0: u32,
+    pub p_private_driver_data: *mut c_void,
+    pub private_driver_data_size: u32,
+    pub _pad1: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgFlipOverlay>() == 40);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, h_source) == 0);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, src_physical_address) == 8);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, src_segment_id) == 16);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, _pad0) == 20);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, p_private_driver_data) == 24);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, private_driver_data_size) == 32);
+const _: () = assert!(offset_of!(DxgkArgFlipOverlay, _pad1) == 36);
+
+/// WDDM `DXGK_CHILD_CONTAINER_ID` (slot 79, `DxgkDdiGetChildContainerId`).
+///
+/// Layout: {GUID ContainerId (16B), struct {ULONG64 PortId (8B), USHORT ManufacturerName (2B), USHORT ProductCode (2B)} EldInfo (12B)} = 28B.
+#[repr(C)]
+pub struct DxgkChildContainerId {
+    pub container_id: [u8; 16],
+    pub eld_info: DxgkChildContainerIdEldInfo,
+}
+
+/// WDDM `DXGK_CHILD_CONTAINER_ID::EldInfo` (embedded struct).
+#[repr(C)]
+pub struct DxgkChildContainerIdEldInfo {
+    pub port_id: u64,
+    pub manufacturer_name: u16,
+    pub product_code: u16,
+}
+
+const _: () = assert!(size_of::<DxgkChildContainerIdEldInfo>() == 16);
+const _: () = assert!(offset_of!(DxgkChildContainerIdEldInfo, port_id) == 0);
+const _: () = assert!(offset_of!(DxgkChildContainerIdEldInfo, manufacturer_name) == 8);
+const _: () = assert!(offset_of!(DxgkChildContainerIdEldInfo, product_code) == 10);
+
+const _: () = assert!(size_of::<DxgkChildContainerId>() == 32);
+const _: () = assert!(offset_of!(DxgkChildContainerId, container_id) == 0);
+const _: () = assert!(offset_of!(DxgkChildContainerId, eld_info) == 16);
+
+/// WDDM `DXGK_GPUCLOCKDATA_FLAGS` (slot 87, `DxgkDdiCalibrateGpuClock`).
+///
+/// Layout: union {struct {UINT ContextManagementProcessor:1, Reserved:31}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkGpuClockDataFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkGpuClockDataFlags>() == 4);
+
+/// WDDM `DXGK_GPUCLOCKDATA` / `DXGKARG_CALIBRATEGPUCLOCK` (slot 87, `DxgkDdiCalibrateGpuClock`).
+///
+/// Layout: GpuFrequency u64@0, GpuClockCounter u64@8, CpuClockCounter u64@16,
+///         Flags u32@24 (WDDM 2.4+). Total: 28B padded to 32B.
+#[repr(C)]
+pub struct DxgkGpuClockData {
+    pub gpu_frequency: u64,
+    pub gpu_clock_counter: u64,
+    pub cpu_clock_counter: u64,
+    pub flags: DxgkGpuClockDataFlags,
+}
+
+const _: () = assert!(size_of::<DxgkGpuClockData>() == 32);
+const _: () = assert!(offset_of!(DxgkGpuClockData, gpu_frequency) == 0);
+const _: () = assert!(offset_of!(DxgkGpuClockData, gpu_clock_counter) == 8);
+const _: () = assert!(offset_of!(DxgkGpuClockData, cpu_clock_counter) == 16);
+const _: () = assert!(offset_of!(DxgkGpuClockData, flags) == 24);
+
+/// WDDM `DXGK_SET_TIMING_FLAGS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: union {struct {UINT Reserved}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkSetTimingFlags {
+    pub reserved: u32,
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetTimingFlags>() == 4);
+
+/// WDDM `DXGK_SET_TIMING_RESULTS` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: union {struct {UINT ConnectionStatusChanges:1, Reserved:31}; UINT Value} = 4 bytes.
+#[repr(C)]
+pub union DxgkSetTimingResults {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetTimingResults>() == 4);
+
+/// WDDM `DXGK_SET_TIMING_PATH_INFO` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: {VidPnTargetId u32@0, OutputColorSpace u32@4, SelectedWireFormat u32@8,
+///          InputFlags u32@12, OutputFlags u32@16, pad u32@20,
+///          TargetState DxgkConnectionChange@24(24B), DiagnosticInfo u32@48, pad u32@52} = 56 bytes.
+#[repr(C)]
+pub struct DxgkSetTimingPathInfo {
+    pub vid_pn_target_id: u32,
+    pub output_color_space: u32,
+    pub selected_wire_format: u32,
+    pub input_flags: u32,
+    pub output_flags: u32,
+    pub _pad0: u32,
+    pub target_state: DxgkConnectionChange,
+    pub diagnostic_info: u32,
+    pub _pad1: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetTimingPathInfo>() == 56);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, vid_pn_target_id) == 0);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, output_color_space) == 4);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, selected_wire_format) == 8);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, input_flags) == 12);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, output_flags) == 16);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, _pad0) == 20);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, target_state) == 24);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, diagnostic_info) == 48);
+const _: () = assert!(offset_of!(DxgkSetTimingPathInfo, _pad1) == 52);
+
+/// WDDM `DXGKARG_SETTIMINGSFROMVIDPN` (slot 119, `DxgkDdiSetTimingsFromVidPn`).
+///
+/// Layout: {hFunctionalVidPn HANDLE@0(8B ptr), SetFlags DxgkSetTimingFlags@8(4B),
+///          pad u32@12, pResultsFlags *DxgkSetTimingResults@16(8B ptr),
+///          PathCount u32@24(4B), pad u32@28,
+///          pSetTimingPathInfo *DxgkSetTimingPathInfo@32(8B ptr)} = 40 bytes.
+#[repr(C)]
+pub struct DxgkArgSetTimingsFromVidPn {
+    pub h_functional_vid_pn: *mut core::ffi::c_void,
+    pub set_flags: DxgkSetTimingFlags,
+    pub _pad0: u32,
+    pub p_results_flags: *mut DxgkSetTimingResults,
+    pub path_count: u32,
+    pub _pad1: u32,
+    pub p_set_timing_path_info: *mut DxgkSetTimingPathInfo,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTimingsFromVidPn>() == 40);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, h_functional_vid_pn) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, set_flags) == 8);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, _pad0) == 12);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, p_results_flags) == 16);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, path_count) == 24);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, _pad1) == 28);
+const _: () = assert!(offset_of!(DxgkArgSetTimingsFromVidPn, p_set_timing_path_info) == 32);
+
+/// WDDM `DXGKARG_PATCH` (slot 25, `DxgkDdiPatch`).
+///
+/// Layout (x64, 120 bytes):
+/// - @0: union { hDevice, hContext } - 8 bytes (HANDLE)
+/// - @8: DmaBufferSegmentId - 4 bytes (UINT)
+/// - @12: padding - 4 bytes
+/// - @16: DmaBufferPhysicalAddress - 8 bytes (PHYSICAL_ADDRESS)
+/// - @24: pDmaBuffer - 8 bytes (VOID*)
+/// - @32: DmaBufferSize - 4 bytes (UINT)
+/// - @36: DmaBufferSubmissionStartOffset - 4 bytes (UINT)
+/// - @40: DmaBufferSubmissionEndOffset - 4 bytes (UINT)
+/// - @44: padding - 4 bytes
+/// - @48: pDmaBufferPrivateData - 8 bytes (VOID*)
+/// - @56: DmaBufferPrivateDataSize - 4 bytes (UINT)
+/// - @60: DmaBufferPrivateDataSubmissionStartOffset - 4 bytes (UINT)
+/// - @64: DmaBufferPrivateDataSubmissionEndOffset - 4 bytes (UINT)
+/// - @68: padding - 4 bytes
+/// - @72: pAllocationList - 8 bytes (CONST DXGK_ALLOCATIONLIST*)
+/// - @80: AllocationListSize - 4 bytes (UINT)
+/// - @84: padding - 4 bytes
+/// - @88: pPatchLocationList - 8 bytes (CONST D3DDDI_PATCHLOCATIONLIST*)
+/// - @96: PatchLocationListSize - 4 bytes (UINT)
+/// - @100: PatchLocationListSubmissionStart - 4 bytes (UINT)
+/// - @104: PatchLocationListSubmissionLength - 4 bytes (UINT)
+/// - @108: SubmissionFenceId - 4 bytes (UINT)
+/// - @112: Flags - 4 bytes (DXGK_PATCHFLAGS)
+/// - @116: EngineOrdinal - 4 bytes (UINT)
+#[repr(C)]
+pub struct DxgkArgPatch {
+    pub h_context: *mut c_void,           // @0: union { hDevice, hContext }
+    pub dma_buffer_segment_id: u32,       // @8
+    pub _pad0: u32,                       // @12: padding to align PHYSICAL_ADDRESS
+    pub dma_buffer_physical_address: i64, // @16: PHYSICAL_ADDRESS
+    pub p_dma_buffer: *mut c_void,        // @24
+    pub dma_buffer_size: u32,             // @32
+    pub dma_buffer_submission_start_offset: u32, // @36
+    pub dma_buffer_submission_end_offset: u32, // @40
+    pub _pad1: u32,                       // @44: padding to align pDmaBufferPrivateData
+    pub p_dma_buffer_private_data: *mut c_void, // @48
+    pub dma_buffer_private_data_size: u32, // @56
+    pub dma_buffer_private_data_submission_start_offset: u32, // @60
+    pub dma_buffer_private_data_submission_end_offset: u32, // @64
+    pub _pad2: u32,                       // @68: padding to align pAllocationList
+    pub p_allocation_list: *const c_void, // @72
+    pub allocation_list_size: u32,        // @80
+    pub _pad3: u32,                       // @84: padding to align pPatchLocationList
+    pub p_patch_location_list: *const c_void, // @88
+    pub patch_location_list_size: u32,    // @96
+    pub patch_location_list_submission_start: u32, // @100
+    pub patch_location_list_submission_length: u32, // @104
+    pub submission_fence_id: u32,         // @108
+    pub flags: u32,                       // @112: DXGK_PATCHFLAGS
+    pub engine_ordinal: u32,              // @116
+}
+
+const _: () = assert!(core::mem::size_of::<DxgkArgPatch>() == 120);
+const _: () = assert!(offset_of!(DxgkArgPatch, h_context) == 0);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_segment_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_physical_address) == 16);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_dma_buffer) == 24);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_size) == 32);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_submission_start_offset) == 36);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_submission_end_offset) == 40);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_dma_buffer_private_data) == 48);
+const _: () = assert!(offset_of!(DxgkArgPatch, dma_buffer_private_data_size) == 56);
+const _: () = assert!(
+    offset_of!(
+        DxgkArgPatch,
+        dma_buffer_private_data_submission_start_offset
+    ) == 60
+);
+const _: () =
+    assert!(offset_of!(DxgkArgPatch, dma_buffer_private_data_submission_end_offset) == 64);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_allocation_list) == 72);
+const _: () = assert!(offset_of!(DxgkArgPatch, allocation_list_size) == 80);
+const _: () = assert!(offset_of!(DxgkArgPatch, p_patch_location_list) == 88);
+const _: () = assert!(offset_of!(DxgkArgPatch, patch_location_list_size) == 96);
+const _: () = assert!(offset_of!(DxgkArgPatch, patch_location_list_submission_start) == 100);
+const _: () = assert!(offset_of!(DxgkArgPatch, patch_location_list_submission_length) == 104);
+const _: () = assert!(offset_of!(DxgkArgPatch, submission_fence_id) == 108);
+const _: () = assert!(offset_of!(DxgkArgPatch, flags) == 112);
+const _: () = assert!(offset_of!(DxgkArgPatch, engine_ordinal) == 116);
+
+/// WDDM `DXGKARG_GETNODEMETADATA` (slot 83, `DxgkDdiGetNodeMetadata`).
+///
+/// Layout verified from `d3dkmdt_ros8.h` L2056-2073 (clean-room).
+/// `DXGKARG_GETNODEMETADATA` is a typedef alias for `DXGK_NODEMETADATA`.
+/// C sizeof = 74 (0x4a) per WDK, but repr(C) pads to 76 for u32 alignment.
+/// We use `#[repr(C, packed)]` to match the exact WDK layout.
+///
+/// ```text
+/// +0x00  EngineType          u32        (DXGK_ENGINE_TYPE)
+/// +0x04  FriendlyName        [u16; 32]  (WCHAR, 64 bytes)
+/// +0x44  Flags               u32        (DXGK_NODEMETADATA_FLAGS, WDDM 2.2+)
+/// +0x48  GpuMmuSupported     u8         (BOOLEAN, WDDM 2.0+)
+/// +0x49  IoMmuSupported      u8         (BOOLEAN, WDDM 2.0+)
+/// ```
+#[repr(C, packed)]
+pub struct DxgkArgGetNodeMetadata {
+    pub engine_type: u32,
+    pub friendly_name: [u16; 32],
+    pub flags: u32,
+    pub gpu_mmu_supported: u8,
+    pub io_mmu_supported: u8,
+}
+
+const _: () = assert!(size_of::<DxgkArgGetNodeMetadata>() == 74);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, engine_type) == 0);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, friendly_name) == 4);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, flags) == 68);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, gpu_mmu_supported) == 72);
+const _: () = assert!(offset_of!(DxgkArgGetNodeMetadata, io_mmu_supported) == 73);
+
+/// WDDM `DXGKARG_SETSTABLEPOWERSTATE` (slot 102, `DxgkDdiSetStablePowerState`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3506-3509.
+/// Total size: 4 bytes (BOOL = i32).
+#[repr(C)]
+pub struct DxgkArgSetStablePowerState {
+    pub enabled: i32,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetStablePowerState>() == 4);
+const _: () = assert!(offset_of!(DxgkArgSetStablePowerState, enabled) == 0);
+
+/// WDDM `DXGKARG_ACQUIRESWIZZLINGRANGE` (slot 23, `DxgkDdiAcquireSwizzlingRange`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L2236-2244.
+/// Total size: 40 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgAcquireSwizzlingRange {
+    pub h_allocation: *mut c_void,
+    pub private_driver_data: u32,
+    pub range_id: u32,
+    pub segment_id: u32,
+    _pad0: u32,
+    pub range_size: usize,
+    pub cpu_translated_address: i64,
+}
+
+const _: () = assert!(size_of::<DxgkArgAcquireSwizzlingRange>() == 40);
+const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, h_allocation) == 0);
+const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, private_driver_data) == 8);
+const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, range_id) == 12);
+const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, segment_id) == 16);
+const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, range_size) == 24);
+const _: () = assert!(offset_of!(DxgkArgAcquireSwizzlingRange, cpu_translated_address) == 32);
+
+/// WDDM `DXGKARG_RELEASESWIZZLINGRANGE` (slot 24, `DxgkDdiReleaseSwizzlingRange`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L2259-2264.
+/// Total size: 16 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgReleaseSwizzlingRange {
+    pub h_allocation: *mut c_void,
+    pub private_driver_data: u32,
+    pub range_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgReleaseSwizzlingRange>() == 16);
+const _: () = assert!(offset_of!(DxgkArgReleaseSwizzlingRange, h_allocation) == 0);
+const _: () = assert!(offset_of!(DxgkArgReleaseSwizzlingRange, private_driver_data) == 8);
+const _: () = assert!(offset_of!(DxgkArgReleaseSwizzlingRange, range_id) == 12);
+
+/// WDDM `DXGKARG_COLLECTDBGINFO_EXT` (slot 35 extension, `DxgkDdiCollectDbgInfo`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3571-3581.
+/// Total size: 32 bytes.
+#[repr(C)]
+pub struct DxgkArgCollectDbgInfoExt {
+    pub bucketing_key: u32,
+    pub current_dma_buffer_offset: u32,
+    pub reserved2: u32,
+    pub reserved3: u32,
+    pub reserved4: u32,
+    pub reserved5: u32,
+    pub reserved6: u32,
+    pub reserved7: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgCollectDbgInfoExt>() == 32);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfoExt, bucketing_key) == 0);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfoExt, current_dma_buffer_offset) == 4);
+
+/// WDDM `DXGKARG_COLLECTDBGINFO` (slot 35, `DxgkDdiCollectDbgInfo`).
+///
+/// Layout verified from `d3dkmddi.h` (tpn/winsdk-10) L3583-3589.
+/// Total size: 32 bytes (x86-64, 8-byte alignment).
+#[repr(C)]
+pub struct DxgkArgCollectDbgInfo {
+    pub reason: u32,
+    _pad0: u32,
+    pub p_buffer: *mut c_void,
+    pub buffer_size: usize,
+    pub p_extension: *mut DxgkArgCollectDbgInfoExt,
+}
+
+const _: () = assert!(size_of::<DxgkArgCollectDbgInfo>() == 32);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, reason) == 0);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, p_buffer) == 8);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, buffer_size) == 16);
+const _: () = assert!(offset_of!(DxgkArgCollectDbgInfo, p_extension) == 24);
+
+/// WDDM `DXGK_VIDPN_INTERFACE_VERSION` (`UNINITIALIZED` = 0, `V1` = 1,
+/// `V2` = 2).
+const VIDPN_INTERFACE_V2: u32 = 2;
+
+/// WDDM `D3DKMDT_GRAPHICS_RENDERING_FORMAT` — 32 bytes:
+/// `PrimSurfSize`, `VisibleRegionSize`, `Stride`, `PixelFormat`, `ColorBasis`,
+/// `PixelValueAccessMode`.
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkGraphicsRenderingFormat {
+    pub prim_surf_size: Dxgk2DRegion,
+    pub visible_region_size: Dxgk2DRegion,
+    pub stride: u32,
+    pub pixel_format: u32,
+    pub color_basis: u32,
+    pub pixel_value_access_mode: u32,
+}
+
+const _: () = assert!(size_of::<DxgkGraphicsRenderingFormat>() == 32);
+
+/// WDDM `D3DKMDT_VIDPN_SOURCE_MODE` — 40 bytes: `Id`, `Type`
+/// (`RMT_GRAPHICS` = 1), then the `Format` union whose graphics arm is
+/// [`DxgkGraphicsRenderingFormat`] (32 bytes).
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct DxgkVidPnSourceMode {
+    pub id: u32,
+    pub r#type: u32,
+    pub graphics: DxgkGraphicsRenderingFormat,
+}
+
+const _: () = assert!(size_of::<DxgkVidPnSourceMode>() == 40);
+const _: () = assert!(offset_of!(DxgkVidPnSourceMode, graphics) == 8);
+
+/// `D3DKMDT_VIDPN_SOURCE_MODE_TYPE::D3DKMDT_RMT_GRAPHICS`
+const RMT_GRAPHICS: u32 = 1;
+
+/// WDDM `DXGK_VIDPNSOURCEMODESET_INTERFACE` — the eight callbacks dxgkrnl
+/// hands back through `DxgkCbQueryVidPnInterface` (no `Version` field; order
+/// verified against the ReactOS `d3dkmddi.h` L965-975).
+#[repr(C)]
+pub struct DxgkVidPnSourceModeSetInterface {
+    pub pfn_get_num_modes:
+        Option<unsafe extern "system" fn(DxgkHVidPnSourceModeSet, *mut usize) -> NtStatusRaw>,
+    pub pfn_acquire_first_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *mut *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_acquire_next_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *const DxgkVidPnSourceMode,
+            *mut *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_acquire_pinned_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *mut *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_release_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *const DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_create_new_mode_info: Option<
+        unsafe extern "system" fn(
+            DxgkHVidPnSourceModeSet,
+            *mut *mut DxgkVidPnSourceMode,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_add_mode: Option<
+        unsafe extern "system" fn(DxgkHVidPnSourceModeSet, *mut DxgkVidPnSourceMode) -> NtStatusRaw,
+    >,
+    pub pfn_pin_mode:
+        Option<unsafe extern "system" fn(DxgkHVidPnSourceModeSet, u32) -> NtStatusRaw>,
+}
+
+/// WDDM `DXGK_VIDPN_INTERFACE` — `Version` first, then the ten callbacks
+/// (order verified against the ReactOS `d3dkmddi.h` L1212-1225). Only the
+/// source-mode-set callbacks are typed; the rest are opaque pointers.
+#[repr(C)]
+pub struct DxgkVidPnInterface {
+    pub version: u32,
+    pub _pad: u32,
+    pub pfn_get_topology: Pvoid,
+    pub pfn_acquire_source_mode_set: Option<
+        unsafe extern "system" fn(
+            DxgkHVIDPN,
+            u32,
+            *mut DxgkHVidPnSourceModeSet,
+            *mut *const DxgkVidPnSourceModeSetInterface,
+        ) -> NtStatusRaw,
+    >,
+    pub pfn_release_source_mode_set: Pvoid,
+    pub pfn_create_new_source_mode_set: Pvoid,
+    pub pfn_assign_source_mode_set: Pvoid,
+    pub pfn_assign_multisampling_method_set: Pvoid,
+    pub pfn_acquire_target_mode_set: Pvoid,
+    pub pfn_release_target_mode_set: Pvoid,
+    pub pfn_create_new_target_mode_set: Pvoid,
+    pub pfn_assign_target_mode_set: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkVidPnInterface>() == 88);
+const _: () = assert!(offset_of!(DxgkVidPnInterface, pfn_acquire_source_mode_set) == 0x10);
+
+/// WDDM `DXGKARG_COMMITVIDPN` (`d3dkmddi.h` L874-881): `hFunctionalVidPn`,
+/// `AffectedVidPnSourceId`, `Flags` (a `UINT` union), `hPrimaryAllocation`,
+/// `MonitorConnectivityChecks`.
+#[repr(C)]
+pub struct DxgkArgCommitVidPn {
+    pub h_functional_vid_pn: DxgkHVIDPN,
+    pub affected_vid_pn_source_id: u32,
+    pub flags: u32,
+    pub h_primary_allocation: Pvoid,
+    pub monitor_connectivity_checks: u32,
+    pub _pad: u32,
+}
+
+const _: () = assert!(size_of::<DxgkArgCommitVidPn>() == 32);
+const _: () = assert!(offset_of!(DxgkArgCommitVidPn, affected_vid_pn_source_id) == 8);
+const _: () = assert!(offset_of!(DxgkArgCommitVidPn, h_primary_allocation) == 0x10);
+const _: () = assert!(offset_of!(DxgkArgCommitVidPn, monitor_connectivity_checks) == 0x18);
+
+/// WDDM `D3DKMDT_GAMMA_RAMP` header (first 24 bytes): `Type`, `DataSize`, `Data` union pointer.
+/// `Type` is a `D3DDDI_GAMMARAMP_TYPE` enum (UNINITIALIZED=0, DEFAULT=1, RGB256x3x16=2, DXGI_1=3, MATRIX_3x4=4, MATRIX_V2=5).
+#[repr(C)]
+pub struct DxgkGammaRampHeader {
+    pub ramp_type: u32,
+    pub _pad: u32,
+    pub data_size: usize,
+    pub data: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkGammaRampHeader>() == 24);
+const _: () = assert!(offset_of!(DxgkGammaRampHeader, ramp_type) == 0);
+const _: () = assert!(offset_of!(DxgkGammaRampHeader, data_size) == 8);
+const _: () = assert!(offset_of!(DxgkGammaRampHeader, data) == 16);
+
+/// WDDM `DXGKARG_SETTARGETGAMMA` (`d3dkmddi.h`): `TargetId`, `GammaRamp`.
+#[repr(C)]
+pub struct DxgkArgSetTargetGamma {
+    pub target_id: u32,
+    pub _pad: u32,
+    pub gamma_ramp: DxgkGammaRampHeader,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetTargetGamma>() == 32);
+const _: () = assert!(offset_of!(DxgkArgSetTargetGamma, target_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetTargetGamma, gamma_ramp) == 8);
+
+/// Win32 `POINT` (two `i32`s), used for cursor hotspots and positions.
+#[repr(C)]
+pub struct DxgkPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+const _: () = assert!(size_of::<DxgkPoint>() == 8);
+
+/// WDDM `DXGKARG_SETPOINTERSHAPE` (`d3dkmddi.h`): `VidPnSourceId`, `Width`, `Height`,
+/// `Pitch`, `HotSpot` (`POINT`), `pPixels`.
+#[repr(C)]
+pub struct DxgkArgSetPointerShape {
+    pub vid_pn_source_id: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub hot_spot: DxgkPoint,
+    pub pixels: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetPointerShape>() == 32);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, vid_pn_source_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, width) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, height) == 8);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, pitch) == 12);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, hot_spot) == 16);
+const _: () = assert!(offset_of!(DxgkArgSetPointerShape, pixels) == 24);
+
+/// WDDM `DXGK_SETPOINTERPOSITION_FLAGS` (`d3dkmddi.h`): a `UINT` union whose
+/// bit 0 is `Visible` (bits 1..31 reserved).
+#[repr(C)]
+pub struct DxgkSetPointerPositionFlags {
+    pub value: u32,
+}
+
+const _: () = assert!(size_of::<DxgkSetPointerPositionFlags>() == 4);
+
+/// WDDM `DXGKARG_SETPOINTERPOSITION` (`d3dkmddi.h`): `VidPnSourceId`, `Flags`,
+/// `Position` (`POINT`).
+#[repr(C)]
+pub struct DxgkArgSetPointerPosition {
+    pub vid_pn_source_id: u32,
+    pub flags: DxgkSetPointerPositionFlags,
+    pub position: DxgkPoint,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetPointerPosition>() == 16);
+const _: () = assert!(offset_of!(DxgkArgSetPointerPosition, vid_pn_source_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetPointerPosition, flags) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetPointerPosition, position) == 8);
+
+/// WDDM `DXGKARG_SETPALETTE` (`d3dkmdt.h`): `VidPnSourceId`, `FirstEntry`,
+/// `NumEntries`, `pLookupTable` (a `D3DKMDT_PALETTEDATA*`).
+#[repr(C)]
+pub struct DxgkArgSetPalette {
+    pub vid_pn_source_id: u32,
+    pub first_entry: u32,
+    pub num_entries: u32,
+    pub _pad: u32,
+    pub p_lookup_table: Pvoid,
+}
+
+const _: () = assert!(size_of::<DxgkArgSetPalette>() == 24);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, vid_pn_source_id) == 0);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, first_entry) == 4);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, num_entries) == 8);
+const _: () = assert!(offset_of!(DxgkArgSetPalette, p_lookup_table) == 16);
+
+/// WDDM `DXGK_ENUM_PIVOT` (`d3dkmddi.h` L782-786): `VidPnSourceId`,
+/// `VidPnTargetId`.
+#[repr(C)]
+pub struct DxgkEnumPivot {
+    pub vid_pn_source_id: u32,
+    pub vid_pn_target_id: u32,
+}
+
+const _: () = assert!(size_of::<DxgkEnumPivot>() == 8);
+
+/// WDDM `DXGKARG_ENUMVIDPNCOFUNCMODALITY` (`d3dkmddi.h` L788-793):
+/// `hConstrainingVidPn`, `EnumPivotType`, `EnumPivot`.
+#[repr(C)]
+pub struct DxgkArgEnumVidPnCofuncModality {
+    pub h_constraining_vid_pn: DxgkHVIDPN,
+    pub enum_pivot_type: u32,
+    pub enum_pivot: DxgkEnumPivot,
+}
+
+const _: () = assert!(size_of::<DxgkArgEnumVidPnCofuncModality>() == 24);
+const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot_type) == 8);
+const _: () = assert!(offset_of!(DxgkArgEnumVidPnCofuncModality, enum_pivot) == 0xc);
+
+/// WDDM `DXGKARG_RENDER` (`d3dkmddi.h` L150-167): command buffer + DMA buffer
+/// + allocation/patch lists for a single render dispatch.
+#[repr(C)]
+pub struct DxgkArgRender {
+    pub p_command: *const c_void,
+    pub command_length: u32,
+    pub _pad0: u32,
+    pub p_dma_buffer: *mut c_void,
+    pub dma_size: u32,
+    pub _pad1: u32,
+    pub p_dma_buffer_private_data: *mut c_void,
+    pub dma_buffer_private_data_size: u32,
+    pub _pad2: u32,
+    pub p_allocation_list: *const c_void,
+    pub allocation_list_size: u32,
+    pub _pad3: u32,
+    pub p_patch_location_list_in: *const c_void,
+    pub patch_location_list_in_size: u32,
+    pub _pad4: u32,
+    pub p_patch_location_list_out: *mut c_void,
+    pub patch_location_list_out_size: u32,
+    pub _pad5: u32,
+    pub multipass_offset: u32,
+    pub dma_buffer_segment_id: u32,
+    pub dma_buffer_physical_address: i64,
+}
+
+const _: () = assert!(size_of::<DxgkArgRender>() == 112);
+const _: () = assert!(offset_of!(DxgkArgRender, p_command) == 0);
+const _: () = assert!(offset_of!(DxgkArgRender, command_length) == 8);
+const _: () = assert!(offset_of!(DxgkArgRender, p_dma_buffer) == 16);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_size) == 24);
+const _: () = assert!(offset_of!(DxgkArgRender, p_dma_buffer_private_data) == 32);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_buffer_private_data_size) == 40);
+const _: () = assert!(offset_of!(DxgkArgRender, p_allocation_list) == 48);
+const _: () = assert!(offset_of!(DxgkArgRender, allocation_list_size) == 56);
+const _: () = assert!(offset_of!(DxgkArgRender, p_patch_location_list_in) == 64);
+const _: () = assert!(offset_of!(DxgkArgRender, patch_location_list_in_size) == 72);
+const _: () = assert!(offset_of!(DxgkArgRender, p_patch_location_list_out) == 80);
+const _: () = assert!(offset_of!(DxgkArgRender, patch_location_list_out_size) == 88);
+const _: () = assert!(offset_of!(DxgkArgRender, multipass_offset) == 96);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_buffer_segment_id) == 100);
+const _: () = assert!(offset_of!(DxgkArgRender, dma_buffer_physical_address) == 104);
+
+/// WDDM `DXGKARG_PRESENT` (`d3dkmddi.h` L256-299, WDDM 2.0+): present/flip
+/// arguments including DMA buffer, destination rect, flip interval and flags.
+#[repr(C)]
+pub struct DxgkArgPresent {
+    pub p_dma_buffer: *mut c_void,
+    pub dma_size: u32,
+    pub _pad0: u32,
+    pub p_dma_buffer_private_data: *mut c_void,
+    pub dma_buffer_private_data_size: u32,
+    pub _pad1: u32,
+    pub p_allocation_list: *const c_void,
+    pub p_patch_location_list_out: *mut c_void,
+    pub patch_location_list_out_size: u32,
+    pub _pad2: u32,
+    pub multipass_offset: u32,
+    pub color: u32,
+    pub dst_rect: DxgkRect,
+    pub src_rect: DxgkRect,
+    pub sub_rect_cnt: u32,
+    pub _pad3: u32,
+    pub p_dst_sub_rects: *const DxgkRect,
+    pub flip_interval: u32,
+    pub flags: u32,
+    pub dma_buffer_segment_id: u32,
+    pub _pad4: u32,
+    pub dma_buffer_physical_address: i64,
+    pub reserved: u32,
+    pub _pad5: u32,
+    pub dma_buffer_gpu_virtual_address: u64,
+    pub num_src_allocations: u32,
+    pub num_dst_allocations: u32,
+    pub private_driver_data_size: u32,
+    pub _pad6: u32,
+    pub p_private_driver_data: *mut c_void,
+}
+
+const _: () = assert!(size_of::<DxgkArgPresent>() == 176);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_dma_buffer) == 0);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_size) == 8);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_dma_buffer_private_data) == 16);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_private_data_size) == 24);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_allocation_list) == 32);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_patch_location_list_out) == 40);
+const _: () = assert!(offset_of!(DxgkArgPresent, patch_location_list_out_size) == 48);
+const _: () = assert!(offset_of!(DxgkArgPresent, multipass_offset) == 56);
+const _: () = assert!(offset_of!(DxgkArgPresent, color) == 60);
+const _: () = assert!(offset_of!(DxgkArgPresent, dst_rect) == 64);
+const _: () = assert!(offset_of!(DxgkArgPresent, src_rect) == 80);
+const _: () = assert!(offset_of!(DxgkArgPresent, sub_rect_cnt) == 96);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_dst_sub_rects) == 104);
+const _: () = assert!(offset_of!(DxgkArgPresent, flip_interval) == 112);
+const _: () = assert!(offset_of!(DxgkArgPresent, flags) == 116);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_segment_id) == 120);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_physical_address) == 128);
+const _: () = assert!(offset_of!(DxgkArgPresent, reserved) == 136);
+const _: () = assert!(offset_of!(DxgkArgPresent, dma_buffer_gpu_virtual_address) == 144);
+const _: () = assert!(offset_of!(DxgkArgPresent, num_src_allocations) == 152);
+const _: () = assert!(offset_of!(DxgkArgPresent, num_dst_allocations) == 156);
+const _: () = assert!(offset_of!(DxgkArgPresent, private_driver_data_size) == 160);
+const _: () = assert!(offset_of!(DxgkArgPresent, p_private_driver_data) == 168);
+
+/// `D3DKMDT_ENUMCOFUNCMODALITY_PIVOT_TYPE` (`d3dkmdt.h` L1303-1312).
+const EPT_VIDPN_SOURCE: u32 = 1;
 
 /// WDDM `DXGKARG_CREATEPROCESS` (`+0x00`: `hDxgkProcess`, `+0x08`: `hKmdProcess` out, `+0x10`: `Flags`).
 #[repr(C)]
@@ -798,6 +2807,14 @@ pub struct DxgkArgOpenAllocation {
     pub _pad2: u32,
 }
 
+/// Exact x64 WDK `DXGKARG_CLOSEALLOCATION` (`0x10` B).
+#[repr(C)]
+pub struct DxgkArgCloseAllocation {
+    pub num_allocations: u32,
+    pub _pad0: u32,
+    pub p_open_handle_list: *const Pvoid,
+}
+
 const _: () = {
     assert!(core::mem::offset_of!(DxgkArgCreateAllocation, p_allocation_info) == 0x10);
     assert!(core::mem::offset_of!(DxgkArgDestroyAllocation, p_allocation_list) == 0x08);
@@ -807,9 +2824,11 @@ const _: () = {
     assert!(core::mem::offset_of!(DxgkArgOpenAllocation, subresource_index) == 0x20);
     assert!(core::mem::offset_of!(DxgkArgOpenAllocation, subresource_offset) == 0x28);
     assert!(core::mem::offset_of!(DxgkArgOpenAllocation, pitch) == 0x30);
+    assert!(core::mem::offset_of!(DxgkArgCloseAllocation, p_open_handle_list) == 0x08);
+    assert!(size_of::<DxgkArgCloseAllocation>() == 0x10);
 };
 
-/// WDDM `DXGKARG_DESCRIBEALLOCATION` subset (`+0x00`: `hAllocation`, `+0x08`: `Width`, `+0x0c`: `Height`, `+0x10`: `Format`).
+/// WDDM `DXGKARG_DESCRIBEALLOCATION` (48 B): hAllocation, Width, Height, Format, MultisampleMethod (8B union: SampleCount/Quality), RefreshRate, PrivateDriverFormatAttribute, Flags, Rotation.
 #[repr(C)]
 pub struct DxgkArgDescribeAllocation {
     pub h_allocation: Pvoid,
@@ -822,6 +2841,20 @@ pub struct DxgkArgDescribeAllocation {
     pub flags: u32,
     pub rotation: u32,
 }
+const _: () = {
+    assert!(core::mem::size_of::<DxgkArgDescribeAllocation>() == 48);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, h_allocation) == 0);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, width) == 8);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, height) == 12);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, format) == 16);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, multisample_method) == 20);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, refresh_rate) == 28);
+    assert!(
+        core::mem::offset_of!(DxgkArgDescribeAllocation, private_driver_format_attribute) == 36
+    );
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, flags) == 40);
+    assert!(core::mem::offset_of!(DxgkArgDescribeAllocation, rotation) == 44);
+};
 
 /// Exact x64 WDK `DXGK_BUILDPAGINGBUFFER_UPDATEPAGETABLE` (`0x68` B, starts at `+0x28` of `DXGKARG_BUILDPAGINGBUFFER`).
 #[repr(C)]
@@ -949,20 +2982,6 @@ pub struct DxgkArgSubmitCommandToHwQueue {
     pub hw_queue_progress_fence_cpu_va: Pvoid,
 }
 
-#[repr(C)]
-struct QueryCurrentFence {
-    current_fence: u32,
-    node_ordinal: u32,
-    engine_ordinal: u32,
-}
-
-#[repr(C)]
-struct QueryDependentEngineGroup {
-    node_ordinal: u32,
-    engine_ordinal: u32,
-    dependent_node_ordinal_mask: u64,
-}
-
 /// Exact x64 WDK `DXGKARG_SIGNALMONITOREDFENCE` (`d3dkmddi.h:5731`, `0x50` B).
 #[repr(C)]
 pub struct DxgkArgSignalMonitoredFence {
@@ -1053,23 +3072,29 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_create_device:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateDevice) -> NtStatusRaw>,
     /// `+0x098` (slot 19): `DxgkDdiCreateAllocation` (`0x141889f60`)
-    pub dxgk_ddi_create_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_create_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateAllocation) -> NtStatusRaw>,
     /// `+0x0a0` (slot 20): `DxgkDdiDestroyAllocation` (`0x14188b710`)
-    pub dxgk_ddi_destroy_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_destroy_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDestroyAllocation) -> NtStatusRaw>,
     /// `+0x0a8` (slot 21): `DxgkDdiDescribeAllocation` (`0x14188b4b0`)
     pub dxgk_ddi_describe_allocation:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgDescribeAllocation) -> NtStatusRaw>,
     /// `+0x0b0` (slot 22): `DxgkDdiGetStandardAllocationDriverData` (`0x14188ea70`)
-    pub dxgk_ddi_get_standard_allocation_driver_data:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_get_standard_allocation_driver_data: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *mut DxgkArgGetStandardAllocationDriverData,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x0b8` (slot 23): `DxgkDdiAcquireSwizzlingRange`
     pub dxgk_ddi_acquire_swizzling_range:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x0c0` (slot 24): `DxgkDdiReleaseSwizzlingRange`
-    pub dxgk_ddi_release_swizzling_range:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x0c8` (slot 25): `DxgkDdiPatch`
-    pub dxgk_ddi_patch: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgAcquireSwizzlingRange) -> NtStatusRaw>,
+    pub dxgk_ddi_release_swizzling_range: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgReleaseSwizzlingRange) -> NtStatusRaw,
+    >,
+    pub dxgk_ddi_patch:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPatch) -> NtStatusRaw>,
     /// `+0x0d0` (slot 26): `DxgkDdiSubmitCommand` (non-paged)
     pub dxgk_ddi_submit_command:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgSubmitCommand) -> NtStatusRaw>,
@@ -1078,14 +3103,16 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPreemptCommand) -> NtStatusRaw>,
     /// `+0x0e0` (slot 28): `DxgkDdiBuildPagingBuffer`
     pub dxgk_ddi_build_paging_buffer:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgBuildPagingBuffer) -> NtStatusRaw>,
     /// `+0x0e8` (slot 29): `DxgkDdiSetPalette`
-    pub dxgk_ddi_set_palette: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_palette:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPalette) -> NtStatusRaw>,
     /// `+0x0f0` (slot 30): `DxgkDdiSetPointerPosition`
     pub dxgk_ddi_set_pointer_position:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPointerPosition) -> NtStatusRaw>,
     /// `+0x0f8` (slot 31): `DxgkDdiSetPointerShape`
-    pub dxgk_ddi_set_pointer_shape: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_pointer_shape:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetPointerShape) -> NtStatusRaw>,
     /// `+0x100` (slot 32): `DxgkDdiResetFromTimeout`
     pub dxgk_ddi_reset_from_timeout: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x108` (slot 33): `DxgkDdiRestartFromTimeout`
@@ -1094,19 +3121,22 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_escape:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgEscape) -> NtStatusRaw>,
     /// `+0x118` (slot 35): `DxgkDdiCollectDbgInfo`
-    pub dxgk_ddi_collect_dbg_info: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_collect_dbg_info:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCollectDbgInfo) -> NtStatusRaw>,
     /// `+0x120` (slot 36): `DxgkDdiQueryCurrentFence` (WDK `dispmprt.h`)
     pub dxgk_ddi_query_current_fence:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryCurrentFence) -> NtStatusRaw>,
     /// `+0x128` (slot 37): `DxgkDdiIsSupportedVidPn`
     pub dxgk_ddi_is_supported_vid_pn:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgIsSupportedVidPn) -> NtStatusRaw>,
     /// `+0x130` (slot 38): `DxgkDdiRecommendFunctionalVidPn` (WDK `dispmprt.h`)
-    pub dxgk_ddi_recommend_functional_vid_pn:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_recommend_functional_vid_pn: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgRecommendFunctionalVidPn) -> NtStatusRaw,
+    >,
     /// `+0x138` (slot 39): `DxgkDdiEnumVidPnCofuncModality`
-    pub dxgk_ddi_enum_vid_pn_cofunc_modality:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_enum_vid_pn_cofunc_modality: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgEnumVidPnCofuncModality) -> NtStatusRaw,
+    >,
     /// `+0x140` (slot 40): `DxgkDdiSetVidPnSourceAddress` (non-paged)
     pub dxgk_ddi_set_vid_pn_source_address: Option<
         unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddress) -> NtStatusRaw,
@@ -1116,92 +3146,162 @@ pub struct DriverInitializationData {
         unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceVisibility) -> NtStatusRaw,
     >,
     /// `+0x150` (slot 42): `DxgkDdiCommitVidPn`
-    pub dxgk_ddi_commit_vid_pn: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_commit_vid_pn:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCommitVidPn) -> NtStatusRaw>,
     /// `+0x158` (slot 43): `DxgkDdiUpdateActiveVidPnPresentPath`
     pub dxgk_ddi_update_active_vid_pn_present_path:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkVidPnPresentPathHeader) -> NtStatusRaw>,
     /// `+0x160` (slot 44): `DxgkDdiRecommendMonitorModes` (WDK `dispmprt.h`)
-    pub dxgk_ddi_recommend_monitor_modes:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_recommend_monitor_modes: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgRecommendMonitorModes) -> NtStatusRaw,
+    >,
     /// `+0x168` (slot 45): `DxgkDdiRecommendVidPnTopology` (WDK `dispmprt.h`)
-    pub dxgk_ddi_recommend_vid_pn_topology:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_recommend_vid_pn_topology: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgRecommendVidPnTopology) -> NtStatusRaw,
+    >,
     /// `+0x170` (slot 46): `DxgkDdiGetScanLine`
     pub dxgk_ddi_get_scan_line:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgGetScanLine) -> NtStatusRaw>,
     /// `+0x178` (slot 47): `DxgkDdiStopCapture`
-    pub dxgk_ddi_stop_capture: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_stop_capture:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgStopCapture) -> NtStatusRaw>,
     /// `+0x180` (slot 48): `DxgkDdiControlInterrupt`
     pub dxgk_ddi_control_interrupt:
         Option<unsafe extern "system" fn(Pvoid, u32, u8) -> NtStatusRaw>,
     /// `+0x188` (slot 49): `DxgkDdiCreateOverlay`
-    pub _reserved_188: Pvoid,
+    pub dxgk_ddi_create_overlay:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateOverlay) -> NtStatusRaw>,
     /// `+0x190` (slot 50): `DxgkDdiDestroyDevice`
     pub dxgk_ddi_destroy_device: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x198` (slot 51): `DxgkDdiOpenAllocation`
-    pub dxgk_ddi_open_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_open_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgOpenAllocation) -> NtStatusRaw>,
     /// `+0x1a0` (slot 52): `DxgkDdiCloseAllocation`
-    pub dxgk_ddi_close_allocation: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_close_allocation:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCloseAllocation) -> NtStatusRaw>,
     /// `+0x1a8` (slot 53): `DxgkDdiRender`
-    pub dxgk_ddi_render: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_render:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgRender) -> NtStatusRaw>,
     /// `+0x1b0` (slot 54): `DxgkDdiPresent`
-    pub dxgk_ddi_present: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x1b8..+0x1c8`: `UpdateOverlay`, `FlipOverlay`, `DestroyOverlay` (3 slots)
-    pub _reserved_1b8_1d0: [Pvoid; 3],
+    pub dxgk_ddi_present:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgPresent) -> NtStatusRaw>,
+    /// `+0x1b8` (slot 55): `DxgkDdiUpdateOverlay`
+    pub dxgk_ddi_update_overlay:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgUpdateOverlay) -> NtStatusRaw>,
+    /// `+0x1c0` (slot 56): `DxgkDdiFlipOverlay`
+    pub dxgk_ddi_flip_overlay:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgFlipOverlay) -> NtStatusRaw>,
+    /// `+0x1c8` (slot 57): `DxgkDdiDestroyOverlay`
+    pub dxgk_ddi_destroy_overlay: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x1d0` (slot 58): `DxgkDdiCreateContext`
     pub dxgk_ddi_create_context:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateContext) -> NtStatusRaw>,
     /// `+0x1d8` (slot 59): `DxgkDdiDestroyContext`
     pub dxgk_ddi_destroy_context: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
-    /// `+0x1e0..+0x228`: WDDM 1.1 slots (10 slots)
-    pub _reserved_1e0_230: [Pvoid; 10],
+    /// `+0x1e0` (slot 60): `DxgkDdiLinkDevice` (WDDM 1.1, opaque)
+    pub dxgk_ddi_link_device: Pvoid,
+    /// `+0x1e8` (slot 61): `DxgkDdiSetDisplayPrivateDriverFormat` (WDDM 1.1, opaque)
+    pub dxgk_ddi_set_display_private_driver_format: Pvoid,
+    /// `+0x1f0` (slot 62): `DxgkDdiDescribePageTable` (WDDM 1.1, opaque)
+    pub dxgk_ddi_describe_page_table: Pvoid,
+    /// `+0x1f8` (slot 63): `DxgkDdiUpdatePageTable` (WDDM 1.1, opaque)
+    pub dxgk_ddi_update_page_table: Pvoid,
+    /// `+0x200` (slot 64): `DxgkDdiUpdatePageDirectory` (WDDM 1.1, opaque)
+    pub dxgk_ddi_update_page_directory: Pvoid,
+    /// `+0x208` (slot 65): `DxgkDdiMovePageDirectory` (WDDM 1.1, opaque)
+    pub dxgk_ddi_move_page_directory: Pvoid,
+    /// `+0x210` (slot 66): `DxgkDdiSubmitRender` (WDDM 1.1, opaque)
+    pub dxgk_ddi_submit_render: Pvoid,
+    /// `+0x218` (slot 67): `DxgkDdiCreateAllocation2` (WDDM 1.1, opaque)
+    pub dxgk_ddi_create_allocation2: Pvoid,
+    /// `+0x220` (slot 68): `DxgkDdiRenderKm` (WDDM 1.1, same sig as DxgkDdiRender)
+    pub dxgk_ddi_render_km:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgRender) -> NtStatusRaw>,
+    /// `+0x228` (slot 69): Reserved (WDDM 1.1)
+    pub _reserved_228: Pvoid,
     /// `+0x230` (slot 70): `DxgkDdiQueryVidPnHWCapability`
     pub dxgk_ddi_query_vid_pn_hw_capability:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryVidPnHWCaps) -> NtStatusRaw>,
     /// `+0x238` (slot 71): `DxgkDdiSetPowerComponentFState`
-    pub _reserved_238: Pvoid,
+    pub dxgk_ddi_set_power_component_f_state:
+        Option<unsafe extern "system" fn(Pvoid, u32, u32) -> NtStatusRaw>,
     /// `+0x240` (slot 72): `DxgkDdiQueryDependentEngineGroup`
-    pub dxgk_ddi_query_dependent_engine_group:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_query_dependent_engine_group: Option<
+        unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryDependentEngineGroup) -> NtStatusRaw,
+    >,
     /// `+0x248` (slot 73): `DxgkDdiQueryEngineStatus`
     pub dxgk_ddi_query_engine_status:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryEngineStatus) -> NtStatusRaw>,
     /// `+0x250` (slot 74): `DxgkDdiResetEngine`
-    pub dxgk_ddi_reset_engine: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_reset_engine:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgResetEngine) -> NtStatusRaw>,
     /// `+0x258` (slot 75): `DxgkDdiStopDeviceAndReleasePostDisplayOwnership`
     pub dxgk_ddi_stop_device_and_release_post_display_ownership:
-        Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkDisplayInformation) -> NtStatusRaw>,
     /// `+0x260` (slot 76): `DxgkDdiSystemDisplayEnable`
     pub dxgk_ddi_system_display_enable: Option<
-        unsafe extern "system" fn(Pvoid, u32, Pvoid, *mut u32, *mut u32, *mut u32) -> NtStatusRaw,
+        unsafe extern "system" fn(
+            Pvoid,
+            u32,
+            *const DxgkArgSystemDisplayEnableFlags,
+            *mut u32,
+            *mut u32,
+            *mut u32,
+        ) -> NtStatusRaw,
     >,
     /// `+0x268` (slot 77): `DxgkDdiSystemDisplayWrite`
     pub dxgk_ddi_system_display_write:
         Option<unsafe extern "system" fn(Pvoid, Pvoid, u32, u32, u32, u32, u32)>,
     /// `+0x270` (slot 78): `DxgkDdiCancelCommand`
-    pub dxgk_ddi_cancel_command: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x278..+0x288`: `GetChildContainerId`, `PowerRuntimeControlRequest`, `SetVidPnMpo` (3 slots)
-    pub _reserved_278_290: [Pvoid; 3],
+    pub dxgk_ddi_cancel_command:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgCancelCommand) -> NtStatusRaw>,
+    /// `+0x278` (slot 79): `DxgkDdiGetChildContainerId`
+    pub dxgk_ddi_get_child_container_id:
+        Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkChildContainerId) -> NtStatusRaw>,
+    /// `+0x280` (slot 80): `DxgkDdiPowerRuntimeControlRequest`
+    pub dxgk_ddi_power_runtime_control_request: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const u8,
+            Pvoid,
+            usize,
+            Pvoid,
+            usize,
+            *mut usize,
+        ) -> NtStatusRaw,
+    >,
+    /// `+0x288` (slot 81): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay`
+    pub dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddressMpo) -> NtStatusRaw,
+    >,
     /// `+0x290` (slot 82): `DxgkDdiNotifySurpriseRemoval`
     pub dxgk_ddi_notify_surprise_removal:
         Option<unsafe extern "system" fn(Pvoid, u32) -> NtStatusRaw>,
     /// `+0x298` (slot 83): `DxgkDdiGetNodeMetadata`
     pub dxgk_ddi_get_node_metadata:
-        Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, u32, *mut DxgkArgGetNodeMetadata) -> NtStatusRaw>,
     /// `+0x2a0` (slot 84): `DxgkDdiSetPowerPState`
-    pub _reserved_2a0: Pvoid,
+    pub dxgk_ddi_set_power_p_state:
+        Option<unsafe extern "system" fn(Pvoid, u32, u32) -> NtStatusRaw>,
     /// `+0x2a8` (slot 85): `DxgkDdiControlInterrupt2` (8-byte struct passed by value in `RDX`)
     pub dxgk_ddi_control_interrupt2:
         Option<unsafe extern "system" fn(Pvoid, DxgkArgControlInterrupt2) -> NtStatusRaw>,
     /// `+0x2b0` (slot 86): `DxgkDdiCheckMultiPlaneOverlaySupport`
-    pub _reserved_2b0: Pvoid,
+    pub dxgk_ddi_check_multi_plane_overlay_support: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgCheckMultiPlaneOverlaySupport,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x2b8` (slot 87): `DxgkDdiCalibrateGpuClock` (mandatory in WDDM 2.0+)
     pub dxgk_ddi_calibrate_gpu_clock:
-        Option<unsafe extern "system" fn(Pvoid, u32, u32, Pvoid) -> NtStatusRaw>,
-    /// `+0x2c0..+0x2c8`: `FormatHistoryBuffer`, `RenderGdi` (2 slots)
+        Option<unsafe extern "system" fn(Pvoid, u32, u32, *mut DxgkGpuClockData) -> NtStatusRaw>,
+    /// `+0x2c0` (slot 88): `DxgkDdiFormatHistoryBuffer`
     pub dxgk_ddi_format_history_buffer:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    pub _reserved_2c8: Pvoid,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgFormatHistoryBuffer) -> NtStatusRaw>,
+    /// `+0x2c8` (slot 89): `DxgkDdiRenderGdi`
+    pub dxgk_ddi_render_gdi:
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgRenderGdi) -> NtStatusRaw>,
     /// `+0x2d0` (slot 90): `DxgkDdiSubmitCommandVirtual` (non-paged)
     pub dxgk_ddi_submit_command_virtual:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgSubmitCommandVirtual) -> NtStatusRaw>,
@@ -1218,33 +3318,66 @@ pub struct DriverInitializationData {
     pub dxgk_ddi_unmap_cpu_host_aperture:
         Option<unsafe extern "system" fn(Pvoid, *const DxgkArgUnmapCpuHostAperture) -> NtStatusRaw>,
     /// `+0x2f8` (slot 95): `DxgkDdiCheckMultiPlaneOverlaySupport2`
-    pub _reserved_2f8: Pvoid,
+    pub dxgk_ddi_check_multi_plane_overlay_support2: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgCheckMultiPlaneOverlaySupport2,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x300` (slot 96): `DxgkDdiCreateProcess`
     pub dxgk_ddi_create_process:
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateProcess) -> NtStatusRaw>,
     /// `+0x308` (slot 97): `DxgkDdiDestroyProcess`
     pub dxgk_ddi_destroy_process: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x310..+0x328`: `SetVidPnMpo2`, `Reserved1`, `Reserved2`, `PowerRuntimeSetDeviceHandle` (4 slots)
-    pub _reserved_310_330: [Pvoid; 4],
+    /// `+0x310` (slot 98): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay2`
+    pub dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSetVidPnSourceAddressMpo2) -> NtStatusRaw,
+    >,
+    /// `+0x318` (slot 99): Reserved1
+    pub dxgk_ddi_reserved1: Pvoid,
+    /// `+0x320` (slot 100): Reserved2
+    pub dxgk_ddi_reserved2: Pvoid,
+    /// `+0x328` (slot 101): `DxgkDdiPowerRuntimeSetDeviceHandle`
+    pub dxgk_ddi_power_runtime_set_device_handle:
+        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     /// `+0x330` (slot 102): `DxgkDdiSetStablePowerState` (mandatory in WDDM 2.0+)
-    pub dxgk_ddi_set_stable_power_state: Option<unsafe extern "system" fn(Pvoid, Pvoid)>,
-    /// `+0x338..+0x340`: `SetVideoProtectedRegion`, `CheckMultiPlaneOverlaySupport3` (2 slots)
-    pub dxgk_ddi_set_video_protected_region:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    pub dxgk_ddi_check_multi_plane_overlay_support3:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_stable_power_state:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetStablePowerState)>,
+    /// `+0x338` (slot 103): `DxgkDdiSetVideoProtectedRegion`
+    pub dxgk_ddi_set_video_protected_region: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSetVideoProtectedRegion) -> NtStatusRaw,
+    >,
+    /// `+0x340` (slot 104): `DxgkDdiCheckMultiPlaneOverlaySupport3`
+    pub dxgk_ddi_check_multi_plane_overlay_support3: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgCheckMultiPlaneOverlaySupport3,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x348` (slot 105): `DxgkDdiSetVidPnSourceAddressWithMultiPlaneOverlay3` (non-paged)
     pub dxgk_ddi_set_vid_pn_source_address_mpo3: Option<
         unsafe extern "system" fn(Pvoid, *mut DxgkArgSetVidPnSourceAddressMpo3) -> NtStatusRaw,
     >,
-    /// `+0x350..+0x368`: WDDM 2.1 slots (4 slots)
-    pub dxgk_ddi_post_multi_plane_overlay_present:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    pub _reserved_358: Pvoid,
-    // ControlModeBehavior and UpdateMonitorLinkInfo are separate display DDIs.
-    pub _reserved_360_370: [Pvoid; 2],
+    /// `+0x350` (slot 106): `DxgkDdiPostMultiPlaneOverlayPresent`
+    pub dxgk_ddi_post_multi_plane_overlay_present: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgPostMultiPlaneOverlayPresent) -> NtStatusRaw,
+    >,
+    /// `+0x358` (slot 107): `DxgkDdiValidateUpdateAllocationProperty`
+    pub dxgk_ddi_validate_update_allocation_property: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgValidateUpdateAllocationProperty,
+        ) -> NtStatusRaw,
+    >,
+    /// `+0x360` (slot 108): `DxgkDdiControlModeBehavior`
+    pub dxgk_ddi_control_mode_behavior:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgControlModeBehavior) -> NtStatusRaw>,
+    /// `+0x368` (slot 109): `DxgkDdiUpdateMonitorLinkInfo`
+    pub dxgk_ddi_update_monitor_link_info:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgUpdateMonitorLinkInfo) -> NtStatusRaw>,
     /// `+0x370` (slot 110): `DxgkDdiCreateHwContext`
-    pub dxgk_ddi_create_hw_context: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_create_hw_context:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgCreateHwContext) -> NtStatusRaw>,
     /// `+0x378` (slot 111): `DxgkDdiDestroyHwContext`
     pub dxgk_ddi_destroy_hw_context: Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
     /// `+0x380` (slot 112): `DxgkDdiCreateHwQueue`
@@ -1257,39 +3390,57 @@ pub struct DriverInitializationData {
         unsafe extern "system" fn(Pvoid, *const DxgkArgSubmitCommandToHwQueue) -> NtStatusRaw,
     >,
     /// `+0x398` (slot 115): `DxgkDdiSwitchToHwContextList`
-    pub _reserved_398: Pvoid,
+    pub dxgk_ddi_switch_to_hw_context_list: Option<
+        unsafe extern "system" fn(Pvoid, *const DxgkArgSwitchToHwContextList) -> NtStatusRaw,
+    >,
     /// `+0x3a0` (slot 116): `DxgkDdiResetHwEngine` (WDK `dispmprt.h`)
     pub dxgk_ddi_reset_hw_engine: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
-    /// `+0x3a8..+0x3b0`: `CreatePeriodicFrameNotification`, `DestroyPeriodicFrameNotification` (2 slots)
-    pub dxgk_ddi_create_periodic_frame_notification:
-        Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
-    pub dxgk_ddi_destroy_periodic_frame_notification:
-        Option<unsafe extern "system" fn(Pvoid) -> NtStatusRaw>,
+    /// `+0x3a8` (slot 117): `DxgkDdiCreatePeriodicFrameNotification`
+    pub dxgk_ddi_create_periodic_frame_notification: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgCreatePeriodicFrameNotification,
+        ) -> NtStatusRaw,
+    >,
+    /// `+0x3b0` (slot 118): `DxgkDdiDestroyPeriodicFrameNotification`
+    pub dxgk_ddi_destroy_periodic_frame_notification: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgDestroyPeriodicFrameNotification,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x3b8` (slot 119): `DxgkDdiSetTimingsFromVidPn` (mandatory in WDDM 2.2+)
     pub dxgk_ddi_set_timings_from_vid_pn:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTimingsFromVidPn) -> NtStatusRaw>,
     /// `+0x3c0` (slot 120): `DxgkDdiSetTargetGamma`
-    pub dxgk_ddi_set_target_gamma: Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_target_gamma:
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSetTargetGamma) -> NtStatusRaw>,
     /// `+0x3c8` (slot 121): `DxgkDdiSetTargetContentType`
     pub dxgk_ddi_set_target_content_type:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgSetTargetContentType) -> NtStatusRaw>,
     /// `+0x3d0` (slot 122): `DxgkDdiSetTargetAnalogCopyProtection`
-    pub dxgk_ddi_set_target_analog_copy_protection:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    pub dxgk_ddi_set_target_analog_copy_protection: Option<
+        unsafe extern "system" fn(
+            Pvoid,
+            *const DxgkArgSetTargetAnalogCopyProtection,
+        ) -> NtStatusRaw,
+    >,
     /// `+0x3d8` (slot 123): `DxgkDdiSetTargetAdjustedColorimetry`
     pub dxgk_ddi_set_target_adjusted_colorimetry:
         Option<unsafe extern "system" fn(Pvoid, u32, Pvoid) -> NtStatusRaw>,
     /// `+0x3e0` (slot 124): `DxgkDdiDisplayDetectControl`
     pub dxgk_ddi_display_detect_control:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgDisplayDetectControl) -> NtStatusRaw>,
     /// `+0x3e8` (slot 125): `DxgkDdiQueryConnectionChange`
     pub dxgk_ddi_query_connection_change:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgQueryConnectionChange) -> NtStatusRaw>,
     /// `+0x3f0` (slot 126): `DxgkDdiExchangePreStartInfo`
     pub dxgk_ddi_exchange_pre_start_info:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *mut DxgkPreStartInfo) -> NtStatusRaw>,
+    /// `+0x3f8` (slot 127): `DxgkDdiGetMultiPlaneOverlayCaps`
     pub dxgk_ddi_get_multi_plane_overlay_caps:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+    /// `+0x400` (slot 128): `DxgkDdiGetPostCompositionCaps`
     pub dxgk_ddi_get_post_composition_caps:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     pub _reserved_408_480: [Pvoid; 15],
@@ -1298,8 +3449,10 @@ pub struct DriverInitializationData {
         Option<unsafe extern "system" fn(Pvoid, *mut DxgkArgSignalMonitoredFence) -> NtStatusRaw>,
     /// `+0x488` (slot 145): `DxgkDdiPresentToHwQueue` (WDK `dispmprt.h`)
     pub dxgk_ddi_present_to_hw_queue:
-        Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
+        Option<unsafe extern "system" fn(Pvoid, *const DxgkArgPresent) -> NtStatusRaw>,
+    /// `+0x490..+0x4b8`: WDDM 2.5/2.6 slots (5 slots)
     pub _reserved_490_4b8: [Pvoid; 5],
+    /// `+0x4b8` (slot 151): `DxgkDdiCollectDiagInfo` (WDDM 2.5+)
     pub dxgk_ddi_collect_diagnostic_info:
         Option<unsafe extern "system" fn(Pvoid, Pvoid) -> NtStatusRaw>,
     pub _reserved_4c0: Pvoid,
@@ -1386,18 +3539,29 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_scan_line) == 0x170);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_stop_capture) == 0x178);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt) == 0x180);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_overlay) == 0x188);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_device) == 0x190);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_open_allocation) == 0x198);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_close_allocation) == 0x1a0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_render) == 0x1a8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_present) == 0x1b0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_update_overlay) == 0x1b8);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_flip_overlay) == 0x1c0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_overlay) == 0x1c8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_context) == 0x1d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_context) == 0x1d8);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_render_km) == 0x220);
     assert!(
         offset_of!(
             DriverInitializationData,
             dxgk_ddi_query_vid_pn_hw_capability
         ) == 0x230
+    );
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_set_power_component_f_state
+        ) == 0x238
     );
     assert!(
         offset_of!(
@@ -1408,18 +3572,59 @@ const _: () = {
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_system_display_enable) == 0x260);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_system_display_write) == 0x268);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_cancel_command) == 0x270);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_child_container_id) == 0x278);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_power_runtime_control_request
+        ) == 0x280
+    );
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay
+        ) == 0x288
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_notify_surprise_removal) == 0x290);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_node_metadata) == 0x298);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_power_p_state) == 0x2a0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_interrupt2) == 0x2a8);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_check_multi_plane_overlay_support
+        ) == 0x2b0
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_calibrate_gpu_clock) == 0x2b8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_format_history_buffer) == 0x2c0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_render_gdi) == 0x2c8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_submit_command_virtual) == 0x2d0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_root_page_table) == 0x2d8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_get_root_page_table_size) == 0x2e0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_map_cpu_host_aperture) == 0x2e8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_unmap_cpu_host_aperture) == 0x2f0);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_check_multi_plane_overlay_support2
+        ) == 0x2f8
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_process) == 0x300);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_process) == 0x308);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2
+        ) == 0x310
+    );
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_reserved1) == 0x318);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_reserved2) == 0x320);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_power_runtime_set_device_handle
+        ) == 0x328
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_stable_power_state) == 0x330);
     assert!(
         offset_of!(
@@ -1445,6 +3650,14 @@ const _: () = {
             dxgk_ddi_post_multi_plane_overlay_present
         ) == 0x350
     );
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_validate_update_allocation_property
+        ) == 0x358
+    );
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_control_mode_behavior) == 0x360);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_update_monitor_link_info) == 0x368);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_hw_context) == 0x370);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_destroy_hw_context) == 0x378);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_create_hw_queue) == 0x380);
@@ -1456,6 +3669,19 @@ const _: () = {
         ) == 0x390
     );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_reset_hw_engine) == 0x3a0);
+    assert!(offset_of!(DriverInitializationData, dxgk_ddi_switch_to_hw_context_list) == 0x398);
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_create_periodic_frame_notification
+        ) == 0x3a8
+    );
+    assert!(
+        offset_of!(
+            DriverInitializationData,
+            dxgk_ddi_destroy_periodic_frame_notification
+        ) == 0x3b0
+    );
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_timings_from_vid_pn) == 0x3b8);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_target_gamma) == 0x3c0);
     assert!(offset_of!(DriverInitializationData, dxgk_ddi_set_target_content_type) == 0x3c8);
@@ -1543,12 +3769,6 @@ const _: () = {
             hw_queue_progress_fence_cpu_va
         ) == 0x38
     );
-    assert!(size_of::<QueryCurrentFence>() == 0x0c);
-    assert!(offset_of!(QueryCurrentFence, current_fence) == 0x00);
-    assert!(offset_of!(QueryCurrentFence, node_ordinal) == 0x04);
-    assert!(offset_of!(QueryCurrentFence, engine_ordinal) == 0x08);
-    assert!(size_of::<QueryDependentEngineGroup>() == 0x10);
-    assert!(offset_of!(QueryDependentEngineGroup, dependent_node_ordinal_mask) == 0x08);
 
     assert!(size_of::<DxgkStartInfo>() == 0x1c);
     assert!(offset_of!(DxgkStartInfo, adapter_luid_low) == 0x14);
@@ -1630,7 +3850,9 @@ impl DriverInitializationData {
             table.dxgk_ddi_recommend_monitor_modes = Some(dxgk_ddi_recommend_monitor_modes);
             table.dxgk_ddi_recommend_vid_pn_topology = Some(dxgk_ddi_recommend_vid_pn_topology);
             table.dxgk_ddi_get_scan_line = Some(dxgk_ddi_get_scan_line);
+            table.dxgk_ddi_stop_capture = Some(dxgk_ddi_stop_capture);
             table.dxgk_ddi_control_interrupt = Some(dxgk_ddi_control_interrupt);
+            table.dxgk_ddi_create_overlay = Some(dxgk_ddi_create_overlay);
             table.dxgk_ddi_destroy_device = Some(dxgk_ddi_destroy_device);
             table.dxgk_ddi_open_allocation = Some(dxgk_ddi_open_allocation);
             table.dxgk_ddi_close_allocation = Some(dxgk_ddi_close_allocation);
@@ -1638,6 +3860,7 @@ impl DriverInitializationData {
             table.dxgk_ddi_present = Some(dxgk_ddi_present);
             table.dxgk_ddi_create_context = Some(dxgk_ddi_create_context);
             table.dxgk_ddi_destroy_context = Some(dxgk_ddi_destroy_context);
+            table.dxgk_ddi_render_km = Some(dxgk_ddi_render_km);
             table.dxgk_ddi_query_vid_pn_hw_capability = Some(dxgk_ddi_query_vid_pn_hw_capability);
             table.dxgk_ddi_query_dependent_engine_group =
                 Some(dxgk_ddi_query_dependent_engine_group);
@@ -1647,29 +3870,63 @@ impl DriverInitializationData {
                 Some(dxgk_ddi_stop_device_and_release_post_display_ownership);
             table.dxgk_ddi_system_display_enable = Some(dxgk_ddi_system_display_enable);
             table.dxgk_ddi_system_display_write = Some(dxgk_ddi_system_display_write);
+            table.dxgk_ddi_update_overlay = Some(dxgk_ddi_update_overlay);
+            table.dxgk_ddi_flip_overlay = Some(dxgk_ddi_flip_overlay);
+            table.dxgk_ddi_destroy_overlay = Some(dxgk_ddi_destroy_overlay);
             // SchedulingCaps.CancelCommandAware is clear (0x4f). Stock
             // leaves slot 0x270 empty. CancelCommand carries byte ranges,
             // not node/engine ordinals or a submitted fence to retire.
+            table.dxgk_ddi_get_child_container_id = Some(dxgk_ddi_get_child_container_id);
+            table.dxgk_ddi_power_runtime_control_request =
+                Some(dxgk_ddi_power_runtime_control_request);
             table.dxgk_ddi_notify_surprise_removal = Some(dxgk_ddi_notify_surprise_removal);
             table.dxgk_ddi_get_node_metadata = Some(dxgk_ddi_get_node_metadata);
+            table.dxgk_ddi_set_power_p_state = Some(dxgk_ddi_set_power_p_state);
+            table.dxgk_ddi_set_power_component_f_state = Some(dxgk_ddi_set_power_component_f_state);
             table.dxgk_ddi_control_interrupt2 = Some(dxgk_ddi_control_interrupt2);
+            table.dxgk_ddi_check_multi_plane_overlay_support =
+                Some(dxgk_ddi_check_multi_plane_overlay_support);
             table.dxgk_ddi_calibrate_gpu_clock = Some(dxgk_ddi_calibrate_gpu_clock);
+            table.dxgk_ddi_format_history_buffer = Some(dxgk_ddi_format_history_buffer);
+            table.dxgk_ddi_render_gdi = Some(dxgk_ddi_render_gdi);
             table.dxgk_ddi_submit_command_virtual = Some(dxgk_ddi_submit_command_virtual);
             table.dxgk_ddi_set_root_page_table = Some(dxgk_ddi_set_root_page_table);
             table.dxgk_ddi_get_root_page_table_size = Some(dxgk_ddi_get_root_page_table_size);
             table.dxgk_ddi_map_cpu_host_aperture = Some(dxgk_ddi_map_cpu_host_aperture);
             table.dxgk_ddi_unmap_cpu_host_aperture = Some(dxgk_ddi_unmap_cpu_host_aperture);
+            table.dxgk_ddi_check_multi_plane_overlay_support2 =
+                Some(dxgk_ddi_check_multi_plane_overlay_support2);
             table.dxgk_ddi_create_process = Some(dxgk_ddi_create_process);
             table.dxgk_ddi_destroy_process = Some(dxgk_ddi_destroy_process);
+            table.dxgk_ddi_power_runtime_set_device_handle =
+                Some(dxgk_ddi_power_runtime_set_device_handle);
             table.dxgk_ddi_set_stable_power_state = Some(dxgk_ddi_set_stable_power_state);
+            table.dxgk_ddi_set_video_protected_region = Some(dxgk_ddi_set_video_protected_region);
+            table.dxgk_ddi_check_multi_plane_overlay_support3 =
+                Some(dxgk_ddi_check_multi_plane_overlay_support3);
             table.dxgk_ddi_set_vid_pn_source_address_mpo3 =
                 Some(dxgk_ddi_set_vid_pn_source_address_mpo3);
+            table.dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay =
+                Some(dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay);
+            table.dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2 =
+                Some(dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2);
+            table.dxgk_ddi_post_multi_plane_overlay_present =
+                Some(dxgk_ddi_post_multi_plane_overlay_present);
+            table.dxgk_ddi_validate_update_allocation_property =
+                Some(dxgk_ddi_validate_update_allocation_property);
+            table.dxgk_ddi_control_mode_behavior = Some(dxgk_ddi_control_mode_behavior);
+            table.dxgk_ddi_update_monitor_link_info = Some(dxgk_ddi_update_monitor_link_info);
             table.dxgk_ddi_create_hw_context = Some(dxgk_ddi_create_hw_context);
             table.dxgk_ddi_destroy_hw_context = Some(dxgk_ddi_destroy_hw_context);
             table.dxgk_ddi_create_hw_queue = Some(dxgk_ddi_create_hw_queue);
             table.dxgk_ddi_destroy_hw_queue = Some(dxgk_ddi_destroy_hw_queue);
             table.dxgk_ddi_submit_command_to_hw_queue = Some(dxgk_ddi_submit_command_to_hw_queue);
+            table.dxgk_ddi_switch_to_hw_context_list = Some(dxgk_ddi_switch_to_hw_context_list);
             table.dxgk_ddi_reset_hw_engine = Some(dxgk_ddi_reset_hw_engine);
+            table.dxgk_ddi_create_periodic_frame_notification =
+                Some(dxgk_ddi_create_periodic_frame_notification);
+            table.dxgk_ddi_destroy_periodic_frame_notification =
+                Some(dxgk_ddi_destroy_periodic_frame_notification);
             table.dxgk_ddi_set_timings_from_vid_pn = Some(dxgk_ddi_set_timings_from_vid_pn);
             table.dxgk_ddi_set_target_gamma = Some(dxgk_ddi_set_target_gamma);
             table.dxgk_ddi_set_target_content_type = Some(dxgk_ddi_set_target_content_type);
@@ -1686,17 +3943,6 @@ impl DriverInitializationData {
             table.dxgk_ddi_notify_acpi_event = Some(dxgk_ddi_notify_acpi_event);
             table.dxgk_ddi_query_interface = Some(dxgk_ddi_query_interface);
             table.dxgk_ddi_control_etw_logging = Some(dxgk_ddi_control_etw_logging);
-            table.dxgk_ddi_stop_capture = Some(dxgk_ddi_stop_capture);
-            table.dxgk_ddi_format_history_buffer = Some(dxgk_ddi_format_history_buffer);
-            table.dxgk_ddi_set_video_protected_region = Some(dxgk_ddi_set_video_protected_region);
-            table.dxgk_ddi_check_multi_plane_overlay_support3 =
-                Some(dxgk_ddi_check_multi_plane_overlay_support3);
-            table.dxgk_ddi_post_multi_plane_overlay_present =
-                Some(dxgk_ddi_post_multi_plane_overlay_present);
-            table.dxgk_ddi_create_periodic_frame_notification =
-                Some(dxgk_ddi_create_periodic_frame_notification);
-            table.dxgk_ddi_destroy_periodic_frame_notification =
-                Some(dxgk_ddi_destroy_periodic_frame_notification);
             table.dxgk_ddi_collect_diagnostic_info = Some(dxgk_ddi_collect_diagnostic_info);
             table.dxgk_ddi_get_multi_plane_overlay_caps =
                 Some(dxgk_ddi_get_multi_plane_overlay_caps);
@@ -2494,6 +4740,72 @@ unsafe fn start_runtime(
             if status != nv_win_abi::NvStatus::OK {
                 klog::record(b"EngQuery", u64::from(status.0), u64::from(last_cmd), 0, 0);
             }
+            // Best-effort display EDID probe: allocate NV04_DISPLAY_COMMON
+            // (class 0x0073) under the GSP internal device and fetch block 0
+            // via NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2. Never fails StartDevice.
+            if gsp.ready
+                && gsp.static_info.internal_client != 0
+                && gsp.static_info.internal_device != 0
+            {
+                let disp_obj: u32 = 0x57ed_0073;
+                let alloc = gsp.forward_rm_alloc_live(
+                    &mut ctx.bar0_map,
+                    gsp.static_info.internal_client,
+                    gsp.static_info.internal_device,
+                    disp_obj,
+                    nv_win_core::gpu::display::edid_rm::NV04_DISPLAY_COMMON_CLASS,
+                    &mut [],
+                );
+                let alloc_ok = matches!(alloc, crate::gsp_session::AllocReceipt::Accepted);
+                klog::record(
+                    b"DispAlloc",
+                    u64::from(alloc_ok),
+                    u64::from(disp_obj),
+                    u64::from(gsp.static_info.internal_device),
+                    0,
+                );
+                if alloc_ok {
+                    let mut edid_ok = 0u64;
+                    let mut edid_len = 0u64;
+                    let params_bytes = nv_win_core::gpu::display::edid_rm::GET_EDID_PARAMS_BYTES;
+                    let buf = unsafe {
+                        ExAllocatePool2(POOL_FLAG_NON_PAGED, params_bytes, NVWIN_POOL_TAG)
+                    };
+                    if !buf.is_null() {
+                        let wire = unsafe {
+                            core::slice::from_raw_parts_mut(buf.cast::<u8>(), params_bytes)
+                        };
+                        if nv_win_core::gpu::display::edid_rm::encode_get_edid_request(
+                            wire,
+                            0,
+                            nv_win_core::gpu::display::edid_rm::DISPLAY_ID_INVALID,
+                        ) {
+                            let ctrl = gsp.forward_rm_control_obj_live(
+                                &mut ctx.bar0_map,
+                                gsp.static_info.internal_client,
+                                disp_obj,
+                                nv_win_core::gpu::display::edid_rm::NV0073_CTRL_CMD_SPECIFIC_GET_EDID_V2,
+                                wire,
+                            );
+                            if matches!(ctrl, Ok(nv_win_abi::NvStatus::OK)) {
+                                if let Some(block) =
+                                    nv_win_core::gpu::display::edid_rm::edid_block0_from_wire(wire)
+                                {
+                                    if ctx.display.set_edid_block0(*block).is_ok() {
+                                        edid_ok = 1;
+                                        edid_len = nv_win_core::gpu::display::edid_rm::get_edid_returned_len(
+                                            wire,
+                                        )
+                                        .unwrap_or(0) as u64;
+                                    }
+                                }
+                            }
+                        }
+                        unsafe { ExFreePoolWithTag(buf, NVWIN_POOL_TAG) };
+                    }
+                    klog::record(b"DispEdid", edid_ok, edid_len, 0, 0);
+                }
+            }
         }
     }
 
@@ -2675,12 +4987,19 @@ unsafe extern "system" fn dxgk_ddi_query_device_descriptor(
 
 unsafe extern "system" fn dxgk_ddi_recommend_functional_vid_pn(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgRecommendFunctionalVidPn,
 ) -> NtStatusRaw {
-    klog::record(b"RecVidPn", 0, 0, 0, 0);
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &*args };
+    // Wave 17 Part H: log why the OS wants a functional VidPN. The caller
+    // hands us an empty VidPN handle (h_recommended_functional_vid_pn) that a
+    // full implementation would populate with a source-target path and pinned
+    // modes. Until the topology interface is typed, the best-effort answer is
+    // SUCCESS and the OS falls back to its own functional VidPN construction,
+    // never breaking setup.
+    klog::record(b"RecVidPn", u64::from(arg.request_reason), 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
@@ -2688,31 +5007,288 @@ unsafe extern "system" fn dxgk_ddi_is_supported_vid_pn(
     miniport_device_context: Pvoid,
     args: *mut DxgkArgIsSupportedVidPn,
 ) -> NtStatusRaw {
-    klog::record(b"IsSupVPn", 0, 0, 0, 0);
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    unsafe { (*args).is_vid_pn_supported = 1 };
+    let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
+    let arg = unsafe { &*args };
+    // Wave 17 Part G: answer honestly. Walk the desired VidPN's source mode
+    // set for source 0 and report supported only when the engine can drive at
+    // least one of its modes. Best-effort: a missing callback or a failing
+    // query keeps the previous answer (the OS default), never breaks setup.
+    let mut supported = arg.is_vid_pn_supported;
+    let hvid_pn = arg.h_desired_vid_pn;
+    if let (Some(query), false) = (
+        ctx.dxgk_interface.dxgk_cb_query_vid_pn_interface,
+        hvid_pn.is_null(),
+    ) {
+        let mut vid_pn_iface: *const DxgkVidPnInterface = core::ptr::null();
+        if unsafe { query(hvid_pn, VIDPN_INTERFACE_V2, &mut vid_pn_iface) } == 0
+            && !vid_pn_iface.is_null()
+        {
+            let vid_pn_iface = unsafe { &*vid_pn_iface };
+            if let Some(acquire) = vid_pn_iface.pfn_acquire_source_mode_set {
+                let mut hset: DxgkHVidPnSourceModeSet = core::ptr::null_mut();
+                let mut sms_iface: *const DxgkVidPnSourceModeSetInterface = core::ptr::null();
+                if unsafe { acquire(hvid_pn, 0, &mut hset, &mut sms_iface) } == 0
+                    && !hset.is_null()
+                    && !sms_iface.is_null()
+                {
+                    let sms_iface = unsafe { &*sms_iface };
+                    if let (Some(first), Some(next), Some(release)) = (
+                        sms_iface.pfn_acquire_first_mode_info,
+                        sms_iface.pfn_acquire_next_mode_info,
+                        sms_iface.pfn_release_mode_info,
+                    ) {
+                        let mut cur: *const DxgkVidPnSourceMode = core::ptr::null();
+                        if unsafe { first(hset, &mut cur) } == 0 && !cur.is_null() {
+                            let mut cursor = cur;
+                            let mut found = 0u64;
+                            loop {
+                                let m = unsafe { &*cursor };
+                                if m.r#type == RMT_GRAPHICS {
+                                    let cx = m.graphics.prim_surf_size.cx;
+                                    let cy = m.graphics.prim_surf_size.cy;
+                                    if cx != 0
+                                        && cy != 0
+                                        && DisplayEngine::is_mode_supported(DisplayMode {
+                                            width: cx,
+                                            height: cy,
+                                            refresh_hz: 60,
+                                            bits_per_pixel: 32,
+                                        })
+                                    {
+                                        found = 1;
+                                        break;
+                                    }
+                                }
+                                let mut nxt: *const DxgkVidPnSourceMode = core::ptr::null();
+                                if unsafe { next(hset, cursor, &mut nxt) } != 0
+                                    || nxt.is_null()
+                                    || found != 0
+                                {
+                                    break;
+                                }
+                                cursor = nxt;
+                            }
+                            supported = u8::from(found != 0);
+                            unsafe {
+                                release(hset, cur);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    unsafe { (*args).is_vid_pn_supported = supported };
+    klog::record(b"IsSupVPn", 0, u64::from(supported), 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_recommend_monitor_modes(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgRecommendMonitorModes,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
+    let arg = unsafe { &*args };
+    // Decode the stored EDID block-0 detailed timings so the OS can enumerate
+    // real monitor modes instead of an empty list (Wave 17 scanout groundwork).
+    let mut modes = [DisplayMode::ZERO; 4];
+    let n = ctx.display.modes_from_edid(&mut modes);
+    // Hand the decoded timings to dxgkrnl through the monitor source mode set
+    // interface (CreateNewModeInfo -> fill -> AddMode -> ReleaseModeInfo) for
+    // every mode the engine accepts. Best-effort: a missing or failing pfn
+    // never fails the DDI; the OS then falls back to its own monitor profile.
+    let mut added = 0u64;
+    let iface = arg.p_monitor_source_mode_set_interface;
+    if n != 0 && !iface.is_null() {
+        let iface = unsafe { &*iface };
+        let hset = arg.h_monitor_source_mode_set;
+        let (Some(create), Some(add), Some(release)) = (
+            iface.pfn_create_new_mode_info,
+            iface.pfn_add_mode,
+            iface.pfn_release_mode_info,
+        ) else {
+            return NtStatus::SUCCESS.raw();
+        };
+        let mut timings = [EdidTiming::ZERO; 4];
+        let parsed = parse_edid_detailed_timings(&ctx.display.edid_block0, &mut timings);
+        for t in &timings[..parsed] {
+            if !DisplayEngine::is_mode_supported(DisplayMode::from_timing(*t)) {
+                continue;
+            }
+            let htotal = (t.h_active as u32) + (t.h_blank as u32);
+            let vtotal = (t.v_active as u32) + (t.v_blank as u32);
+            if htotal == 0 || vtotal == 0 {
+                continue;
+            }
+            let pclk_hz = (t.pixel_clock_10khz as u64) * 10_000;
+            let mut raw: *mut DxgkMonitorSourceMode = core::ptr::null_mut();
+            if unsafe { create(hset, &mut raw) } != 0 || raw.is_null() {
+                break;
+            }
+            let mode_info = DxgkMonitorSourceMode {
+                id: added as u32 + 1,
+                video_signal_info: DxgkVideoSignalInfo {
+                    video_standard: VSS_OTHER,
+                    total_size: Dxgk2DRegion {
+                        cx: htotal,
+                        cy: vtotal,
+                    },
+                    active_size: Dxgk2DRegion {
+                        cx: t.h_active as u32,
+                        cy: t.v_active as u32,
+                    },
+                    // Exact rationals: pclk / totals (e.g. 4K@60 = 59.995 Hz).
+                    vsync_freq: DxgkRational {
+                        numerator: pclk_hz as u32,
+                        denominator: htotal * vtotal,
+                    },
+                    hsync_freq: DxgkRational {
+                        numerator: pclk_hz as u32,
+                        denominator: htotal,
+                    },
+                    pixel_rate: pclk_hz as usize,
+                    scanline_ordering_bits: SCANLINE_PROGRESSIVE,
+                    _pad: 0,
+                },
+                color_basis: CB_SRGB,
+                color_coeff_dynamic_ranges: [8, 8, 8, 0],
+                origin: MCO_DRIVER,
+                preference: if added == 0 {
+                    MP_PREFERRED
+                } else {
+                    MP_NOTPREFERRED
+                },
+            };
+            unsafe { *raw = mode_info };
+            if unsafe { add(hset, raw) } == 0 {
+                added += 1;
+            }
+            unsafe {
+                release(hset, raw);
+            }
+        }
+    }
+    klog::record(
+        b"RecModes",
+        n as u64,
+        modes[0].width as u64 | (modes[0].height as u64) << 32,
+        modes[0].refresh_hz as u64,
+        added,
+    );
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_enum_vid_pn_cofunc_modality(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgEnumVidPnCofuncModality,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let ctx = unsafe { &*miniport_device_context.cast::<WddmAdapterContext>() };
+    let arg = unsafe { &*args };
+
+    // A source pivot pins the enumeration: the pivot's mode set must not
+    // change, so there is nothing to make cofunctional for this source.
+    if arg.enum_pivot_type == EPT_VIDPN_SOURCE {
+        klog::record(
+            b"Cofunc",
+            arg.enum_pivot.vid_pn_source_id as u64,
+            arg.enum_pivot_type as u64,
+            0,
+            0,
+        );
+        return NtStatus::SUCCESS.raw();
+    }
+
+    // Examine the constraining VidPN's source mode set and report how many of
+    // its modes the display engine can actually drive. Best-effort: a missing
+    // callback or a failing query never fails the DDI (the single-source
+    // topology is trivially cofunctional, so the OS keeps its mode list).
+    let mut total = 0u64;
+    let mut supported = 0u64;
+    let hvid_pn = arg.h_constraining_vid_pn;
+    if let (Some(query), false) = (
+        ctx.dxgk_interface.dxgk_cb_query_vid_pn_interface,
+        hvid_pn.is_null(),
+    ) {
+        let mut vid_pn_iface: *const DxgkVidPnInterface = core::ptr::null();
+        if unsafe { query(hvid_pn, VIDPN_INTERFACE_V2, &mut vid_pn_iface) } == 0
+            && !vid_pn_iface.is_null()
+        {
+            let vid_pn_iface = unsafe { &*vid_pn_iface };
+            if let Some(acquire) = vid_pn_iface.pfn_acquire_source_mode_set {
+                let mut hset: DxgkHVidPnSourceModeSet = core::ptr::null_mut();
+                let mut sms_iface: *const DxgkVidPnSourceModeSetInterface = core::ptr::null();
+                if unsafe {
+                    acquire(
+                        hvid_pn,
+                        arg.enum_pivot.vid_pn_source_id,
+                        &mut hset,
+                        &mut sms_iface,
+                    )
+                } == 0
+                    && !hset.is_null()
+                    && !sms_iface.is_null()
+                {
+                    let sms_iface = unsafe { &*sms_iface };
+                    if let (Some(first), Some(next), Some(release)) = (
+                        sms_iface.pfn_acquire_first_mode_info,
+                        sms_iface.pfn_acquire_next_mode_info,
+                        sms_iface.pfn_release_mode_info,
+                    ) {
+                        let mut cur: *const DxgkVidPnSourceMode = core::ptr::null();
+                        if unsafe { first(hset, &mut cur) } == 0 && !cur.is_null() {
+                            let mut cursor = cur;
+                            loop {
+                                let m = unsafe { &*cursor };
+                                total += 1;
+                                if m.r#type == RMT_GRAPHICS {
+                                    let cx = m.graphics.prim_surf_size.cx;
+                                    let cy = m.graphics.prim_surf_size.cy;
+                                    if cx != 0
+                                        && cy != 0
+                                        && DisplayEngine::is_mode_supported(DisplayMode {
+                                            width: cx,
+                                            height: cy,
+                                            refresh_hz: 60,
+                                            bits_per_pixel: 32,
+                                        })
+                                    {
+                                        supported += 1;
+                                    }
+                                }
+                                let mut nxt: *const DxgkVidPnSourceMode = core::ptr::null();
+                                if unsafe { next(hset, cursor, &mut nxt) } != 0
+                                    || nxt.is_null()
+                                    || total >= 16
+                                {
+                                    break;
+                                }
+                                cursor = nxt;
+                            }
+                            unsafe {
+                                release(hset, cur);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    klog::record(
+        b"Cofunc",
+        arg.enum_pivot.vid_pn_source_id as u64,
+        arg.enum_pivot_type as u64,
+        total,
+        supported,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -2744,14 +5320,63 @@ unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_address_mpo3(
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
     let arg = unsafe { &*args };
-    NtStatus::from_nv_status(ctx.display.flip_primary(
+
+    // The MPO3 flip must carry at least one plane and a plane array.
+    if arg.plane_count == 0 || arg.pp_planes.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+
+    // Walk the plane array: count enabled planes, take the first enabled
+    // plane's destination rectangle as the on-screen geometry, and promote
+    // VSYNC flips to immediate flips when the OS asks and the line allows.
+    let mut enabled_planes: u32 = 0;
+    let mut dst_w: u32 = 0;
+    let mut dst_h: u32 = 0;
+    let planes = unsafe { core::slice::from_raw_parts(arg.pp_planes, arg.plane_count as usize) };
+    for plane_ptr in planes {
+        if plane_ptr.is_null() {
+            continue;
+        }
+        let plane = unsafe { &**plane_ptr };
+        let attrs = &plane.plane_attributes;
+        let w = attrs.dst_rect.right.wrapping_sub(attrs.dst_rect.left);
+        let h = attrs.dst_rect.bottom.wrapping_sub(attrs.dst_rect.top);
+        if plane.input_flags & PLANE_INPUT_ENABLED != 0 {
+            enabled_planes = enabled_planes.saturating_add(1);
+            if dst_w == 0 && w > 0 && h > 0 {
+                dst_w = w as u32;
+                dst_h = h as u32;
+            }
+        }
+        // Promote a VSYNC flip to an immediate flip when the OS requested it
+        // and the hardware has not started scanning past the flip line.
+        if plane.input_flags & PLANE_INPUT_FLIP_IMMEDIATE != 0 && plane.max_immediate_flip_line >= 0
+        {
+            let inner = *plane_ptr as *mut DxgkMultiplaneOverlayPlane3;
+            unsafe {
+                (*inner).output_flags |= PLANE_OUTPUT_FLIP_CONVERTED_TO_IMMEDIATE;
+            }
+        }
+    }
+
+    // MPO3 carries no primary segment/address (the planes reference contexts,
+    // not a linear primary surface), so the primary address stays at the
+    // overlay base the engine programs; the plane count is what matters.
+    let status = ctx.display.flip_primary(
         arg.vid_pn_source_id,
         2,
         0,
-        arg.plane_count,
+        enabled_planes.max(1),
         Some(&mut ctx.bar0_map),
-    ))
-    .raw()
+    );
+    klog::record(
+        b"Mpo3Flp",
+        dst_w as u64 | (dst_h as u64) << 32,
+        arg.vid_pn_source_id as u64,
+        enabled_planes as u64,
+        arg.plane_count as u64,
+    );
+    NtStatus::from_nv_status(status).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_visibility(
@@ -2773,7 +5398,7 @@ unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_visibility(
 
 unsafe extern "system" fn dxgk_ddi_commit_vid_pn(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgCommitVidPn,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
@@ -2781,16 +5406,113 @@ unsafe extern "system" fn dxgk_ddi_commit_vid_pn(
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
     let _gsp_guard = GspLockGuard::acquire(&ctx.gsp_lock);
     let _guard = unsafe { ctx.state_lock.lock_raise_to_dpc() };
-    NtStatus::from_nv_status(ctx.display.commit_mode(0, DisplayMode::UHD_4K_60)).raw()
+    let arg = unsafe { &*args };
+    // Wave 17 Part D: honour the VidPN dxgkrnl actually asks for. The source
+    // id comes from the argument (not a hardcoded 0) and the resolution is
+    // read back from the functional VidPN's source mode set when dxgkrnl
+    // exposes one; otherwise fall back to the EDID-preferred mode (preferred
+    // timing decoded from block 0). Best-effort throughout: a missing
+    // callback or a failing query never fails the DDI.
+    let source_id = arg.affected_vid_pn_source_id;
+    let pref = ctx.display.preferred_mode();
+    let mut mode = pref;
+    let mut from_vid_pn = 0u64;
+    if let (Some(query), false) = (
+        ctx.dxgk_interface.dxgk_cb_query_vid_pn_interface,
+        arg.h_functional_vid_pn.is_null(),
+    ) {
+        let mut vid_pn_iface: *const DxgkVidPnInterface = core::ptr::null();
+        if unsafe {
+            query(
+                arg.h_functional_vid_pn,
+                VIDPN_INTERFACE_V2,
+                &mut vid_pn_iface,
+            )
+        } == 0
+            && !vid_pn_iface.is_null()
+        {
+            let vid_pn_iface = unsafe { &*vid_pn_iface };
+            if let Some(acquire) = vid_pn_iface.pfn_acquire_source_mode_set {
+                let mut hset: DxgkHVidPnSourceModeSet = core::ptr::null_mut();
+                let mut sms_iface: *const DxgkVidPnSourceModeSetInterface = core::ptr::null();
+                if unsafe {
+                    acquire(
+                        arg.h_functional_vid_pn,
+                        source_id,
+                        &mut hset,
+                        &mut sms_iface,
+                    )
+                } == 0
+                    && !hset.is_null()
+                    && !sms_iface.is_null()
+                {
+                    let sms_iface = unsafe { &*sms_iface };
+                    if let (Some(first), Some(next)) = (
+                        sms_iface.pfn_acquire_first_mode_info,
+                        sms_iface.pfn_acquire_next_mode_info,
+                    ) {
+                        let mut cur: *const DxgkVidPnSourceMode = core::ptr::null();
+                        if unsafe { first(hset, &mut cur) } == 0 && !cur.is_null() {
+                            let m = unsafe { &*cur };
+                            if m.r#type == RMT_GRAPHICS {
+                                let cx = m.graphics.prim_surf_size.cx;
+                                let cy = m.graphics.prim_surf_size.cy;
+                                if cx != 0 && cy != 0 {
+                                    let candidate = DisplayMode {
+                                        width: cx,
+                                        height: cy,
+                                        refresh_hz: pref.refresh_hz,
+                                        bits_per_pixel: 32,
+                                    };
+                                    if DisplayEngine::is_mode_supported(candidate) {
+                                        mode = candidate;
+                                        from_vid_pn = 1;
+                                    }
+                                }
+                            }
+                            // Walk the rest so the klog can report the set size.
+                            let mut count = 1u64;
+                            let mut cursor = cur;
+                            let mut nxt: *const DxgkVidPnSourceMode = core::ptr::null();
+                            while count < 8 {
+                                if unsafe { next(hset, cursor, &mut nxt) } != 0 || nxt.is_null() {
+                                    break;
+                                }
+                                cursor = nxt;
+                                count += 1;
+                            }
+                            klog::record(b"VidPnModes", source_id as u64, count, 0, 0);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    klog::record(
+        b"CommitVP",
+        mode.width as u64 | (mode.height as u64) << 32,
+        mode.refresh_hz as u64,
+        source_id as u64,
+        from_vid_pn,
+    );
+    NtStatus::from_nv_status(ctx.display.commit_mode(source_id, mode)).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_update_active_vid_pn_present_path(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkVidPnPresentPathHeader,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let path = unsafe { &*args };
+    klog::record(
+        b"UpdVidPn",
+        path.vid_pn_source_id as u64,
+        path.vid_pn_target_id as u64,
+        path.rotation as u64,
+        path.scaling as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -2890,23 +5612,26 @@ unsafe extern "system" fn dxgk_ddi_set_power_state(
 unsafe extern "system" fn dxgk_ddi_reset_device(_miniport_device_context: Pvoid) {}
 unsafe extern "system" fn dxgk_ddi_query_dependent_engine_group(
     miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    p_args: *mut DxgkArgQueryDependentEngineGroup,
 ) -> NtStatusRaw {
     if !miniport_device_context.is_null() && !p_args.is_null() {
-        let args = unsafe { &mut *p_args.cast::<QueryDependentEngineGroup>() };
-        args.dependent_node_ordinal_mask =
-            nv_win_core::rmapi::dependent_nodes(args.node_ordinal).unwrap_or(0);
+        let args = unsafe { &mut *p_args };
+        // 1419a9830: the dependent mask comes from the active inventory.
+        // The WDK arg's mask is ULONGLONG at +0x08.
+        args.dependent_node_ordinal_mask = (nv_win_core::rmapi::dependent_nodes(args.node_ordinal)
+            .unwrap_or(0) as u64)
+            .max(1u64.checked_shl(args.node_ordinal).unwrap_or(0));
     }
     NtStatus::SUCCESS.raw()
 }
+
 unsafe extern "system" fn dxgk_ddi_query_engine_status(
     miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    p_args: *mut DxgkArgQueryEngineStatus,
 ) -> NtStatusRaw {
     if !miniport_device_context.is_null() && !p_args.is_null() {
-        // DXGKARG_QUERYENGINESTATUS: +0x00 NodeOrdinal, +0x04 EngineOrdinal, +0x08 EngineStatus (bit 0 = Responsive)
-        let w = p_args.cast::<u32>();
-        let (node, engine) = unsafe { (*w, *w.add(1)) };
+        let args = unsafe { &mut *p_args };
+        let (node, engine) = (args.node_ordinal, args.engine_ordinal);
         let Some(i) = gp_lane(node, engine) else {
             return NtStatus::SUCCESS.raw();
         };
@@ -2920,7 +5645,7 @@ unsafe extern "system" fn dxgk_ddi_query_engine_status(
             let now = unsafe { crate::nt::KeQueryPerformanceCounter(&mut hz) };
             (ctx.tracking[i].progress(), now)
         };
-        unsafe { *w.add(2) = p.status(*w.add(2), now, hz) };
+        args.engine_status = p.status(args.engine_status, now, hz);
     }
     NtStatus::SUCCESS.raw()
 }
@@ -3004,14 +5729,14 @@ fn pending_channel_dma(hw: Option<&HwExecManager>, pair: Option<(u32, u32)>) -> 
 /// select the lane. Word 2 is an output only after a true callback.
 unsafe extern "system" fn dxgk_ddi_reset_engine(
     miniport_device_context: Pvoid,
-    p_args: Pvoid,
+    p_args: *mut DxgkArgResetEngine,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || p_args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
-    let w = p_args.cast::<u32>();
-    let (node, engine) = unsafe { (*w, *w.add(1)) };
+    let arg = unsafe { &mut *p_args };
+    let (node, engine) = (arg.node_ordinal, arg.engine_ordinal);
     if let Err(status) = check_engine_reset(ctx, node, engine) {
         return status.raw();
     }
@@ -3064,8 +5789,15 @@ unsafe extern "system" fn dxgk_ddi_reset_engine(
     };
     let out = &payload.result;
     if status >= 0 && returned != 0 {
-        unsafe { *w.add(2) = out.aborted };
+        arg.last_aborted_fence_id = out.aborted;
     }
+    klog::record(
+        b"ResetEng",
+        u64::from(node),
+        u64::from(engine),
+        u64::from(arg.last_aborted_fence_id),
+        0,
+    );
     let result = out.dispatch_status(status, returned != 0) as i32;
     if result != 0 {
         return result;
@@ -3767,14 +6499,14 @@ fn allocation_status(status: NtStatus) -> NtStatus {
 
 unsafe extern "system" fn dxgk_ddi_create_allocation(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgCreateAllocation,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let adapter_ptr = miniport_device_context.cast::<WddmAdapterContext>();
     let ctx = unsafe { &mut *adapter_ptr };
-    let arg = unsafe { &mut *args.cast::<DxgkArgCreateAllocation>() };
+    let arg = unsafe { &mut *args };
     if !ctx.access.running() {
         arg.h_resource = core::ptr::null_mut();
         return NtStatus::NO_MEMORY.raw();
@@ -3912,13 +6644,13 @@ unsafe fn release_allocation_record(ctx: *mut WddmAdapterContext, h_alloc: Pvoid
 
 unsafe extern "system" fn dxgk_ddi_destroy_allocation(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgDestroyAllocation,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::SUCCESS.raw();
     }
     let ctx = unsafe { &mut *miniport_device_context.cast::<WddmAdapterContext>() };
-    let arg = unsafe { &*args.cast::<DxgkArgDestroyAllocation>() };
+    let arg = unsafe { &*args };
     if arg.num_allocations > 0 && !arg.p_allocation_list.is_null() {
         let list = unsafe {
             core::slice::from_raw_parts(arg.p_allocation_list, arg.num_allocations as usize)
@@ -3934,15 +6666,18 @@ unsafe extern "system" fn dxgk_ddi_destroy_allocation(
 
 unsafe extern "system" fn dxgk_ddi_describe_allocation(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgDescribeAllocation,
 ) -> NtStatusRaw {
     if !miniport_device_context.is_null() && !args.is_null() {
-        unsafe { allocation::describe(miniport_device_context.cast(), &mut *args.cast()) };
+        unsafe { allocation::describe(miniport_device_context.cast(), &mut *args) };
     }
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_open_allocation(h_device: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_open_allocation(
+    h_device: Pvoid,
+    args: *mut DxgkArgOpenAllocation,
+) -> NtStatusRaw {
     if h_device.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
@@ -3952,30 +6687,62 @@ unsafe extern "system" fn dxgk_ddi_open_allocation(h_device: Pvoid, args: Pvoid)
     }
 }
 
-unsafe extern "system" fn dxgk_ddi_render(h_context: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_render(
+    h_context: Pvoid,
+    args: *mut DxgkArgRender,
+) -> NtStatusRaw {
     if h_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &*args };
+    // Best-effort: log the DMA buffer size and command length via klog,
+    // then return SUCCESS (the real render dispatch is not yet implemented).
+    klog::record(
+        b"Render",
+        arg.dma_size as u64,
+        arg.command_length as u64,
+        0,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_present(h_context: Pvoid, args: Pvoid) -> NtStatusRaw {
+/// `DxgkDdiRenderKm` (WDDM 1.1 kernel-mode render). Same signature as
+/// `DxgkDdiRender`; logs under a distinct klog tag then delegates.
+unsafe extern "system" fn dxgk_ddi_render_km(
+    h_context: Pvoid,
+    args: *mut DxgkArgRender,
+) -> NtStatusRaw {
+    if h_context.is_null() || args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &*args };
+    klog::record(
+        b"RnKm",
+        arg.dma_size as u64,
+        arg.command_length as u64,
+        0,
+        0,
+    );
+    NtStatus::SUCCESS.raw()
+}
+unsafe extern "system" fn dxgk_ddi_present(
+    h_context: Pvoid,
+    args: *mut DxgkArgPresent,
+) -> NtStatusRaw {
     // Stock nvlddmkm.sys 0x14188357c: h_context may be NULL when SupportContextlessPresent == 1.
     if args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     static PRES_LOG: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
     if !h_context.is_null() && PRES_LOG.fetch_add(1, Ordering::Relaxed) < 8 {
-        let p = args.cast::<u8>();
-        let dma = unsafe { core::ptr::read_unaligned(p.cast::<u64>()) };
-        let dma_sz = unsafe { core::ptr::read_unaligned(p.add(0x08).cast::<u32>()) };
-        let flags = unsafe { core::ptr::read_unaligned(p.add(0x6c).cast::<u32>()) };
+        let arg = unsafe { &*args };
         klog::record(
             b"Pres",
             h_context as u64,
-            u64::from(flags),
-            dma,
-            u64::from(dma_sz),
+            u64::from(arg.flags),
+            arg.p_dma_buffer as u64,
+            u64::from(arg.dma_size),
         );
     }
     NtStatus::SUCCESS.raw()
@@ -3983,11 +6750,19 @@ unsafe extern "system" fn dxgk_ddi_present(h_context: Pvoid, args: Pvoid) -> NtS
 
 unsafe extern "system" fn dxgk_ddi_present_to_hw_queue(
     h_hw_queue: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgPresent,
 ) -> NtStatusRaw {
     if h_hw_queue.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let a = unsafe { &*args };
+    klog::record(
+        b"P2HWQ",
+        a.dma_size as u64,
+        a.flip_interval as u64,
+        0u64,
+        0u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -4839,57 +7614,41 @@ unsafe extern "system" fn dxgk_ddi_signal_monitored_fence(
 
 unsafe extern "system" fn dxgk_ddi_get_standard_allocation_driver_data(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgGetStandardAllocationDriverData,
 ) -> NtStatusRaw {
     if miniport_device_context.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    #[repr(C)]
-    struct GetStdAllocArgs {
-        std_type: u32,
-        _pad0: u32,
-        p_type_data: Pvoid,
-        p_alloc_priv: *mut u8,
-        alloc_priv_size: u32,
-        _pad1: u32,
-        p_res_priv: *mut u8,
-        res_priv_size: u32,
-        phys_adapter_idx: u32,
-    }
-    const _: () = {
-        assert!(size_of::<GetStdAllocArgs>() == 0x30);
-        assert!(offset_of!(GetStdAllocArgs, phys_adapter_idx) == 0x2c);
-    };
-    let a = unsafe { &mut *args.cast::<GetStdAllocArgs>() };
+    let a = unsafe { &mut *args };
     // Type 6 is the WDDM 3.2 fence storage query. This WDDM 2.6
     // miniport has no such union member.
-    if a.std_type == 6 {
+    if a.standard_allocation_type == 6 {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     use nv_win_core::{surface, wddm_state::AllocationInput};
     const BYTES: usize = AllocationInput::PRIVATE_BYTES;
     // A null output only asks for the allocation-private size (1418c9d5f).
-    if a.p_alloc_priv.is_null() {
-        a.alloc_priv_size = BYTES as u32;
+    if a.p_allocation_private_driver_data.is_null() {
+        a.allocation_private_driver_data_size = BYTES as u32;
         return NtStatus::SUCCESS.raw();
     }
-    if (a.alloc_priv_size as usize) < BYTES {
-        a.alloc_priv_size = BYTES as u32;
+    if (a.allocation_private_driver_data_size as usize) < BYTES {
+        a.allocation_private_driver_data_size = BYTES as u32;
         return NtStatus::BUFFER_TOO_SMALL.raw();
     }
     // SAFETY: VidMm owns the validated output for this call. Each input
     // below is a separate, naturally aligned WDK type-specific structure.
-    let out = unsafe { &mut *a.p_alloc_priv.cast::<[u8; BYTES]>() };
+    let out = unsafe { &mut *a.p_allocation_private_driver_data.cast::<[u8; BYTES]>() };
     surface::initialize(out);
-    if a.phys_adapter_idx != 0 || a.p_type_data.is_null() {
+    if a.physical_adapter_index != 0 || a.p_create_data.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    let Some(words) = surface::input_words(a.std_type) else {
+    let Some(words) = surface::input_words(a.standard_allocation_type) else {
         return NtStatus::INVALID_PARAMETER.raw();
     };
     // SAFETY: Access only the required prefix of the selected member.
-    let data = unsafe { core::slice::from_raw_parts_mut(a.p_type_data.cast::<u32>(), words) };
-    surface::generate(out, a.std_type, data).raw()
+    let data = unsafe { core::slice::from_raw_parts_mut(a.p_create_data.cast::<u32>(), words) };
+    surface::generate(out, a.standard_allocation_type, data).raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_create_context(
@@ -5363,7 +8122,7 @@ unsafe fn build_dma_with<R>(
 
 unsafe extern "system" fn dxgk_ddi_build_paging_buffer(
     miniport_device_context: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgBuildPagingBuffer,
 ) -> NtStatusRaw {
     use crate::sync::DispatchMutex;
     use paging::manager::{outer, Route};
@@ -7248,54 +10007,114 @@ unsafe extern "system" fn dxgk_ddi_restart_from_timeout(
 
 unsafe extern "system" fn dxgk_ddi_acquire_swizzling_range(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkArgAcquireSwizzlingRange,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let range_id = unsafe { (*args).range_id };
+    let segment_id = unsafe { (*args).segment_id };
+    let range_size = unsafe { (*args).range_size };
+    klog::record(
+        b"ACQ_SWIZ",
+        range_id as u64,
+        segment_id as u64,
+        range_size as u64,
+        0,
+    );
     NtStatus::NOT_SUPPORTED.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_release_swizzling_range(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgReleaseSwizzlingRange,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let range_id = unsafe { (*args).range_id };
+    klog::record(b"REL_SWIZ", range_id as u64, 0, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+unsafe extern "system" fn dxgk_ddi_patch(
+    _adapter: Pvoid,
+    args: *const DxgkArgPatch,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let dma_size = unsafe { (*args).dma_buffer_size };
+    let fence_id = unsafe { (*args).submission_fence_id };
+    klog::record(b"Patch", dma_size as u64, fence_id as u64, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_patch(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
-    NtStatus::SUCCESS.raw()
-}
-
-unsafe extern "system" fn dxgk_ddi_set_palette(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_set_palette(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetPalette,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let source_id = unsafe { (*args).vid_pn_source_id };
+    let first_entry = unsafe { (*args).first_entry };
+    let num_entries = unsafe { (*args).num_entries };
+    klog::record(
+        b"SetPal",
+        source_id as u64,
+        first_entry as u64,
+        num_entries as u64,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_set_pointer_position(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkArgSetPointerPosition,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let source_id = unsafe { (*args).vid_pn_source_id };
+    let visible = unsafe { (*args).flags.value } & 1;
+    let x = unsafe { (*args).position.x };
+    let y = unsafe { (*args).position.y };
+    klog::record(
+        b"PtrPos",
+        source_id as u64,
+        visible as u64,
+        x as u64,
+        y as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_pointer_shape(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_set_pointer_shape(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetPointerShape,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let source_id = unsafe { (*args).vid_pn_source_id };
+    let width = unsafe { (*args).width };
+    let height = unsafe { (*args).height };
+    let pitch = unsafe { (*args).pitch };
+    klog::record(
+        b"PtrShp",
+        source_id as u64,
+        width as u64,
+        height as u64,
+        pitch as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
-// WDK 10.0.28000.0 d3dkmddi.h:5962, DXGKARG_COLLECTDBGINFO.
-#[repr(C)]
-struct CollectDebugInfo {
-    reason: u32,
-    buffer: Pvoid,
-    capacity: usize,
-    extension: Pvoid,
-}
-
-const _: () = {
-    assert!(offset_of!(CollectDebugInfo, buffer) == 8);
-    assert!(offset_of!(CollectDebugInfo, capacity) == 16);
-    assert!(offset_of!(CollectDebugInfo, extension) == 24);
-    assert!(core::mem::size_of::<CollectDebugInfo>() == 32);
-};
-
-unsafe extern "system" fn dxgk_ddi_collect_dbg_info(adapter: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_collect_dbg_info(
+    adapter: Pvoid,
+    args: *const DxgkArgCollectDbgInfo,
+) -> NtStatusRaw {
     if adapter.is_null() || args.is_null() {
         return NtStatus::UNSUCCESSFUL.raw();
     }
@@ -7305,11 +10124,11 @@ unsafe extern "system" fn dxgk_ddi_collect_dbg_info(adapter: Pvoid, args: Pvoid)
     nv_win_core::rmapi::recovery::begin_diagnostic_collection(ticks as u64);
     // SAFETY: Dxgkrnl provides DXGKARG_COLLECTDBGINFO and owns the
     // writable output. Leave its size and optional extension alone.
-    let request = unsafe { &*args.cast::<CollectDebugInfo>() };
-    if !request.buffer.is_null() {
-        if let Some(header) = nv_win_core::rmapi::recovery::diagnostic_header(request.capacity) {
+    let request = unsafe { &*args };
+    if !request.p_buffer.is_null() {
+        if let Some(header) = nv_win_core::rmapi::recovery::diagnostic_header(request.buffer_size) {
             unsafe {
-                request.buffer.cast::<[u8; 28]>().write(header);
+                request.p_buffer.cast::<[u8; 28]>().write(header);
             }
         }
     }
@@ -7317,63 +10136,128 @@ unsafe extern "system" fn dxgk_ddi_collect_dbg_info(adapter: Pvoid, args: Pvoid)
     NtStatus::UNSUCCESSFUL.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_query_current_fence(adapter: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_query_current_fence(
+    adapter: Pvoid,
+    args: *mut DxgkArgQueryCurrentFence,
+) -> NtStatusRaw {
     if adapter.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
+    let arg = unsafe { &mut *args };
+    klog::record(
+        b"QryFence",
+        u64::from(arg.node_ordinal),
+        u64::from(arg.engine_ordinal),
+        0,
+        0,
+    );
     let ctx = unsafe { &*adapter.cast::<WddmAdapterContext>() };
-    let query = unsafe { &mut *args.cast::<QueryCurrentFence>() };
     // 621.01 0x140e39572..0x140e3971e selects (node, engine). The
     // current topology exposes one physical adapter, hence engine 0.
-    let Some(index) = scheduler_node(query.node_ordinal, query.engine_ordinal) else {
+    let Some(index) = scheduler_node(arg.node_ordinal, arg.engine_ordinal) else {
         return NtStatus::INVALID_PARAMETER.raw();
     };
-    query.current_fence = ctx.lanes[index * 8].completed.load(Ordering::Acquire);
+    arg.current_fence = ctx.lanes[index * 8].completed.load(Ordering::Acquire);
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_recommend_vid_pn_topology(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgRecommendVidPnTopology,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &*args };
+    klog::record(b"RecVidPnTopo", arg.h_vid_pn_topology as u64, 0, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_close_allocation(device: Pvoid, args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_close_allocation(
+    device: Pvoid,
+    args: *const DxgkArgCloseAllocation,
+) -> NtStatusRaw {
+    // Null arguments are tolerated: the module's close() checks them
+    // itself, and VidMm calls this with (NULL, NULL) during teardown.
+    if !args.is_null() {
+        klog::record(
+            b"CloseAlloc",
+            u64::from(unsafe { (*args).num_allocations }),
+            0,
+            0,
+            0,
+        );
+    }
     unsafe { allocation::close(device.cast(), args.cast()) };
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_query_vid_pn_hw_capability(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkArgQueryVidPnHWCaps,
 ) -> NtStatusRaw {
-    klog::record(b"VidPnHW", 0, 0, 0, 0);
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &mut *args };
+    klog::record(
+        b"VidPnHW",
+        arg.h_functional_vid_pn as u64,
+        u64::from(arg.source_id),
+        u64::from(arg.target_id),
+        u64::from(arg.vid_pn_hw_caps),
+    );
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_stop_device_and_release_post_display_ownership(
     miniport_device_context: Pvoid,
-    _target_id: u32,
-    display_info: Pvoid,
+    target_id: u32,
+    display_info: *mut DxgkDisplayInformation,
 ) -> NtStatusRaw {
     if !display_info.is_null() {
-        let out = unsafe { core::slice::from_raw_parts_mut(display_info.cast::<u8>(), 0x28) };
-        for b in out.iter_mut() {
-            *b = core::hint::black_box(0);
-        }
+        let info = unsafe { &*display_info };
+        klog::record(
+            b"StopDevRel",
+            u64::from(target_id),
+            u64::from(info.width),
+            u64::from(info.height),
+            u64::from(info.pitch),
+        );
     }
     unsafe { dxgk_ddi_stop_device(miniport_device_context) }
 }
 
 unsafe extern "system" fn dxgk_ddi_system_display_enable(
     _miniport_device_context: Pvoid,
-    _target_id: u32,
-    _flags: Pvoid,
+    target_id: u32,
+    _flags: *const DxgkArgSystemDisplayEnableFlags,
     _width: *mut u32,
     _height: *mut u32,
     _color_format: *mut u32,
 ) -> NtStatusRaw {
+    klog::record(b"SysDispEn", u64::from(target_id), 0, 0, 0);
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_update_overlay(
+    _miniport_device_context: Pvoid,
+    _update_overlay: *const DxgkArgUpdateOverlay,
+) -> NtStatusRaw {
+    klog::record(b"UpdateOvl", 0, 0, 0, 0);
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_flip_overlay(
+    _miniport_device_context: Pvoid,
+    _flip_overlay: *const DxgkArgFlipOverlay,
+) -> NtStatusRaw {
+    klog::record(b"FlipOvl", 0, 0, 0, 0);
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_destroy_overlay(_miniport_device_context: Pvoid) -> NtStatusRaw {
+    klog::record(b"DestroyOvl", 0, 0, 0, 0);
     NtStatus::NOT_SUPPORTED.raw()
 }
 
@@ -7386,6 +10270,26 @@ unsafe extern "system" fn dxgk_ddi_system_display_write(
     _pos_x: u32,
     _pos_y: u32,
 ) {
+}
+
+unsafe extern "system" fn dxgk_ddi_get_child_container_id(
+    _adapter: Pvoid,
+    _child_uid: u32,
+    _container_id: *mut DxgkChildContainerId,
+) -> NtStatusRaw {
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_power_runtime_control_request(
+    _adapter: Pvoid,
+    _power_control_code: *const u8,
+    _in_buffer: Pvoid,
+    _in_buffer_size: usize,
+    _out_buffer: Pvoid,
+    _out_buffer_size: usize,
+    _bytes_returned: *mut usize,
+) -> NtStatusRaw {
+    NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_notify_surprise_removal(
@@ -7401,13 +10305,18 @@ unsafe extern "system" fn dxgk_ddi_notify_surprise_removal(
 unsafe extern "system" fn dxgk_ddi_get_node_metadata(
     _adapter: Pvoid,
     node_ordinal_and_adapter_index: u32,
-    node_metadata: Pvoid,
+    node_metadata: *mut DxgkArgGetNodeMetadata,
 ) -> NtStatusRaw {
     if node_metadata.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    // Exact x64 WDK `sizeof(DXGK_NODEMETADATA) == 0x4a`.
-    let out = unsafe { core::slice::from_raw_parts_mut(node_metadata.cast::<u8>(), 0x4a) };
+    // fill_node_metadata expects a raw byte slice; cast the typed pointer.
+    let out = unsafe {
+        core::slice::from_raw_parts_mut(
+            node_metadata.cast::<u8>(),
+            size_of::<DxgkArgGetNodeMetadata>(),
+        )
+    };
     let node_ordinal = node_ordinal_and_adapter_index & 0xffff;
     let st = match fill_node_metadata(node_ordinal, out) {
         Ok(()) => NtStatus::SUCCESS.raw(),
@@ -7425,7 +10334,7 @@ unsafe extern "system" fn dxgk_ddi_get_node_metadata(
 
 /// WDDM 2.4+ `DXGKARG_CREATEHWCONTEXT` (`0x28` B) for Hardware-Accelerated GPU Scheduling (HAGS).
 #[repr(C)]
-struct DxgkArgCreateHwContext {
+pub struct DxgkArgCreateHwContext {
     pub h_hw_context: Pvoid,
     pub node_ordinal: u32,
     pub engine_affinity: u32,
@@ -7436,7 +10345,20 @@ struct DxgkArgCreateHwContext {
     pub _pad: u32,
 }
 
-unsafe extern "system" fn dxgk_ddi_create_hw_context(device: Pvoid, args: Pvoid) -> NtStatusRaw {
+const _: () = assert!(size_of::<DxgkArgCreateHwContext>() == 40);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, h_hw_context) == 0);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, node_ordinal) == 8);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, engine_affinity) == 12);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, flags) == 16);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, private_driver_data_size) == 20);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, p_private_driver_data) == 24);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, context_info_flags) == 32);
+const _: () = assert!(offset_of!(DxgkArgCreateHwContext, _pad) == 36);
+
+unsafe extern "system" fn dxgk_ddi_create_hw_context(
+    device: Pvoid,
+    args: *mut DxgkArgCreateHwContext,
+) -> NtStatusRaw {
     if device.is_null() || args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
@@ -7445,7 +10367,7 @@ unsafe extern "system" fn dxgk_ddi_create_hw_context(device: Pvoid, args: Pvoid)
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &mut *dev.adapter };
-    let arg = unsafe { &mut *args.cast::<DxgkArgCreateHwContext>() };
+    let arg = unsafe { &mut *args };
     let handle = {
         let _guard = unsafe { ctx.state_lock.lock_raise_to_dpc() };
         match ctx
@@ -7517,26 +10439,71 @@ unsafe extern "system" fn dxgk_ddi_reset_hw_engine(adapter: Pvoid, args: Pvoid) 
 
 unsafe extern "system" fn dxgk_ddi_set_timings_from_vid_pn(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkArgSetTimingsFromVidPn,
 ) -> NtStatusRaw {
+    if !args.is_null() {
+        unsafe {
+            let arg = &*args;
+            klog::record(
+                b"SetTimingsFromVidPn",
+                arg.h_functional_vid_pn as u64,
+                arg.path_count as u64,
+                arg.p_set_timing_path_info as u64,
+                0,
+            );
+        }
+    }
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_set_target_gamma(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
+unsafe extern "system" fn dxgk_ddi_set_target_gamma(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetTargetGamma,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let target_id = unsafe { (*args).target_id };
+    let ramp_type = unsafe { (*args).gamma_ramp.ramp_type };
+    klog::record(b"GammaTgt", target_id as u64, ramp_type as u64, 0, 0);
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_set_target_content_type(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgSetTargetContentType,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        klog::record(
+            b"SetTargetContentType",
+            (*args).target_id as u64,
+            (*args).content_type as u64,
+            0,
+            0,
+        );
+    }
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_set_target_analog_copy_protection(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgSetTargetAnalogCopyProtection,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        klog::record(
+            b"SetTargetAnalogCP",
+            (*args).target_id as u64,
+            (*args).copy_protection_type as u64,
+            0,
+            0,
+        );
+    }
     NtStatus::SUCCESS.raw()
 }
 
@@ -7550,26 +10517,61 @@ unsafe extern "system" fn dxgk_ddi_set_target_adjusted_colorimetry(
 
 unsafe extern "system" fn dxgk_ddi_display_detect_control(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgDisplayDetectControl,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        klog::record(
+            b"DisplayDetectControl",
+            (*args).target_id as u64,
+            (*args).detect_type as u64,
+            0,
+            0,
+        );
+    }
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_query_connection_change(
     _adapter: Pvoid,
-    args: Pvoid,
+    args: *mut DxgkArgQueryConnectionChange,
 ) -> NtStatusRaw {
     if !args.is_null() {
-        let out = unsafe { core::slice::from_raw_parts_mut(args.cast::<u8>(), 24) };
-        out.fill(0);
+        unsafe {
+            let arg = &mut *args;
+            // Zero out the connection change struct (no pending connection changes)
+            arg.connection_change.connection_change_id = 0;
+            arg.connection_change.target_id = 0;
+            arg.connection_change.base_target_type = 0;
+            arg.connection_change.new_target_id = 0;
+            arg.connection_change._pad = 0;
+            klog::record(b"QueryConnChange", 0, 0, 0, 0);
+        }
     }
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_exchange_pre_start_info(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *mut DxgkPreStartInfo,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    unsafe {
+        let info = &mut *args;
+        klog::record(
+            b"ExchangePreStartInfo",
+            info.input as u64,
+            info.output as u64,
+            0,
+            0,
+        );
+        // Zero output fields (no boot display support, no UEFI framebuffer access)
+        info.output = 0;
+    }
     NtStatus::SUCCESS.raw()
 }
 
@@ -7577,17 +10579,70 @@ unsafe extern "system" fn dxgk_ddi_calibrate_gpu_clock(
     adapter: Pvoid,
     node_ordinal: u32,
     engine_ordinal: u32,
-    clock_calibration: Pvoid,
+    clock_data: *mut DxgkGpuClockData,
 ) -> NtStatusRaw {
-    if adapter.is_null() || clock_calibration.is_null() {
+    if adapter.is_null() || clock_data.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
     let ctx = unsafe { &*adapter.cast::<WddmAdapterContext>() };
-    unsafe { clock::calibrate(ctx, node_ordinal, engine_ordinal, clock_calibration.cast()) }
+    unsafe { clock::calibrate(ctx, node_ordinal, engine_ordinal, clock_data.cast::<u8>()) }
 }
 
-unsafe extern "system" fn dxgk_ddi_set_stable_power_state(_adapter: Pvoid, _args: Pvoid) {}
+unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support2(
+    _adapter: Pvoid,
+    args: *const DxgkArgCheckMultiPlaneOverlaySupport2,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"MPO2",
+        a.plane_count as u64,
+        a.supported as u64,
+        a.return_info.raw as u64,
+        0,
+    );
+    // Report supported=0 (no MPO2 planes), return_info=0 (no failing plane).
+    let out = unsafe { &mut *(args as *mut DxgkArgCheckMultiPlaneOverlaySupport2) };
+    out.supported = 0;
+    out.return_info.raw = 0;
+    NtStatus::SUCCESS.raw()
+}
 
+unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support(
+    _adapter: Pvoid,
+    args: *const DxgkArgCheckMultiPlaneOverlaySupport,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"MPO1",
+        a.plane_count as u64,
+        a.supported as u64,
+        a.return_info.raw as u64,
+        0,
+    );
+    // Report supported=0 (no MPO planes), return_info=0 (no failing plane).
+    let out = unsafe { &mut *(args as *mut DxgkArgCheckMultiPlaneOverlaySupport) };
+    out.supported = 0;
+    out.return_info.raw = 0;
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_stable_power_state(
+    _adapter: Pvoid,
+    args: *mut DxgkArgSetStablePowerState,
+) {
+    let enabled = if args.is_null() {
+        0
+    } else {
+        unsafe { (*args).enabled }
+    };
+    klog::record(b"SPS!", enabled as u64, 0, 0, 0);
+}
 unsafe extern "system" fn dxgk_ddi_notify_acpi_event(
     _adapter: Pvoid,
     _event_type: u32,
@@ -7612,91 +10667,210 @@ unsafe extern "system" fn dxgk_ddi_query_interface(
 
 unsafe extern "system" fn dxgk_ddi_control_etw_logging(_enable: u8, _flags: u32, _level: u8) {}
 
-unsafe extern "system" fn dxgk_ddi_stop_capture(_adapter: Pvoid, _args: Pvoid) -> NtStatusRaw {
-    NtStatus::SUCCESS.raw()
-}
-
-/// x64 DXGKARG_FORMATHISTORYBUFFER. The two pointers are separate
-/// WDDM-owned nonpaged buffers provided for the duration of this DPC.
-#[repr(C)]
-struct DxgkArgFormatHistoryBuffer {
-    history: *const u8,
-    history_size: u32,
-    formatted: *mut u8,
-    formatted_size: u32,
-    num_timestamps: u32,
-    precision_bits: u32,
-    offset: u32,
-}
-
-const _: () = {
-    assert!(size_of::<DxgkArgFormatHistoryBuffer>() == 40);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, history) == 0);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, history_size) == 8);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, formatted) == 16);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, formatted_size) == 24);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, num_timestamps) == 28);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, precision_bits) == 32);
-    assert!(offset_of!(DxgkArgFormatHistoryBuffer, offset) == 36);
-};
-
-unsafe extern "system" fn dxgk_ddi_format_history_buffer(
-    adapter: Pvoid,
-    args: Pvoid,
-) -> NtStatusRaw {
-    if adapter.is_null() || args.is_null() {
-        return NtStatus::INVALID_PARAMETER.raw();
-    }
-    let arg = unsafe { &mut *args.cast::<DxgkArgFormatHistoryBuffer>() };
-    if arg.history.is_null() || arg.formatted.is_null() || arg.formatted_size == 0 {
-        return NtStatus::INVALID_PARAMETER.raw();
-    }
-    // VidSch supplies the two non-overlapping extents. The header and
-    // private timestamp layout are untrusted and checked by the core.
-    let src = unsafe { core::slice::from_raw_parts(arg.history, arg.history_size as usize) };
-    let dst =
-        unsafe { core::slice::from_raw_parts_mut(arg.formatted, arg.formatted_size as usize) };
-    let Some((count, next)) = nv_win_core::wddm_state::format_history(src, dst, arg.offset) else {
-        return NtStatus::INVALID_PARAMETER.raw();
-    };
-    arg.num_timestamps = count;
-    arg.precision_bits = nv_win_core::wddm_state::HISTORY_PRECISION_BITS;
-    arg.offset = next;
-    NtStatus::SUCCESS.raw()
-}
-
-unsafe extern "system" fn dxgk_ddi_set_video_protected_region(
+unsafe extern "system" fn dxgk_ddi_stop_capture(
     _adapter: Pvoid,
-    _args: Pvoid,
-) -> NtStatusRaw {
-    NtStatus::NOT_SUPPORTED.raw()
-}
-
-unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support3(
-    _adapter: Pvoid,
-    args: Pvoid,
+    args: *const DxgkArgStopCapture,
 ) -> NtStatusRaw {
     if args.is_null() {
         return NtStatus::INVALID_PARAMETER.raw();
     }
-    unsafe { *args.cast::<u8>().add(0x20).cast::<u32>() = 0 };
+    let a = unsafe { &*args };
+    klog::record(b"STPC", a.h_allocation as u64, 0, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_format_history_buffer(
+    adapter: Pvoid,
+    args: *const DxgkArgFormatHistoryBuffer,
+) -> NtStatusRaw {
+    if adapter.is_null() || args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let arg = unsafe { &mut *(args as *mut DxgkArgFormatHistoryBuffer) };
+    if arg.p_history_buffer.is_null()
+        || arg.p_formatted_buffer.is_null()
+        || arg.formatted_buffer_size == 0
+    {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    // VidSch supplies the two non-overlapping extents. The header and
+    // private timestamp layout are untrusted and checked by the core.
+    let src = unsafe {
+        core::slice::from_raw_parts(
+            arg.p_history_buffer.cast::<u8>(),
+            arg.history_buffer_size as usize,
+        )
+    };
+    let dst = unsafe {
+        core::slice::from_raw_parts_mut(
+            arg.p_formatted_buffer.cast::<u8>(),
+            arg.formatted_buffer_size as usize,
+        )
+    };
+    let Some((count, next)) = nv_win_core::wddm_state::format_history(src, dst, arg.offset) else {
+        return NtStatus::INVALID_PARAMETER.raw();
+    };
+    arg.num_timestamps = count;
+    arg.precision.precision_bits = nv_win_core::wddm_state::HISTORY_PRECISION_BITS;
+    arg.offset = next;
+    NtStatus::SUCCESS.raw()
+}
+unsafe extern "system" fn dxgk_ddi_set_video_protected_region(
+    _adapter: Pvoid,
+    _args: *const DxgkArgSetVideoProtectedRegion,
+) -> NtStatusRaw {
+    NtStatus::NOT_SUPPORTED.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_switch_to_hw_context_list(
+    _adapter: Pvoid,
+    args: *const DxgkArgSwitchToHwContextList,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"SWTC",
+        a.h_hw_context_first as u64,
+        a.h_hw_context_second as u64,
+        a.node_ordinal as u64,
+        a.engine_ordinal as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_check_multi_plane_overlay_support3(
+    _adapter: Pvoid,
+    args: *const DxgkArgCheckMultiPlaneOverlaySupport3,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    // Report supported=0 (no MPO planes), return_info=0 (no failing plane).
+    let out = unsafe { &mut *(args as *mut DxgkArgCheckMultiPlaneOverlaySupport3) };
+    out.supported = 0;
+    out.return_info.raw = 0;
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay(
+    _adapter: Pvoid,
+    args: *const DxgkArgSetVidPnSourceAddressMpo,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"SMPO",
+        a.vid_pn_source_id as u64,
+        a.plane_count as u64,
+        a.p_planes as u64,
+        a.duration as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_vid_pn_source_address_with_multi_plane_overlay_2(
+    _adapter: Pvoid,
+    args: *const DxgkArgSetVidPnSourceAddressMpo2,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"SMPO",
+        a.vid_pn_source_id as u64,
+        a.plane_count as u64,
+        a.p_planes as u64,
+        a.duration as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_post_multi_plane_overlay_present(
     _adapter: Pvoid,
-    _args: Pvoid,
+    args: *const DxgkArgPostMultiPlaneOverlayPresent,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"PMPO",
+        a.vid_pn_target_id as u64,
+        a.physical_adapter_mask as u64,
+        a.layer_index as u64,
+        a.present_id,
+    );
     NtStatus::SUCCESS.raw()
 }
 
-unsafe extern "system" fn dxgk_ddi_create_periodic_frame_notification(_args: Pvoid) -> NtStatusRaw {
-    NtStatus::NOT_SUPPORTED.raw()
+unsafe extern "system" fn dxgk_ddi_validate_update_allocation_property(
+    _adapter: Pvoid,
+    args: *const DxgkArgValidateUpdateAllocationProperty,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"VUAP",
+        a.h_allocation as u64,
+        a.supported_segment_set as u64,
+        a.preferred_segment as u64,
+        a.flags as u64,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_create_periodic_frame_notification(
+    _adapter: Pvoid,
+    args: *const DxgkArgCreatePeriodicFrameNotification,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"CPFN",
+        a.h_adapter as u64,
+        a.vid_pn_target_id as u64,
+        a.time,
+        a.notification_id as u64,
+    );
+    NtStatus::SUCCESS.raw()
 }
 
 unsafe extern "system" fn dxgk_ddi_destroy_periodic_frame_notification(
-    _args: Pvoid,
+    _adapter: Pvoid,
+    args: *const DxgkArgDestroyPeriodicFrameNotification,
 ) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(b"DPFN", a.h_notification as u64, a.h_adapter as u64, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_create_overlay(
+    _adapter: Pvoid,
+    args: *mut DxgkArgCreateOverlay,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &mut *args };
+    klog::record(
+        b"CRLO",
+        a.vid_pn_source_id as u64,
+        a.overlay_info.h_allocation as u64,
+        a.h_overlay as u64,
+        0,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -7704,6 +10878,24 @@ unsafe extern "system" fn dxgk_ddi_collect_diagnostic_info(
     _physical_device: Pvoid,
     _args: Pvoid,
 ) -> NtStatusRaw {
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_render_gdi(
+    _adapter: Pvoid,
+    args: *const DxgkArgRenderGdi,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"RNDG",
+        a.p_command as u64,
+        a.command_length as u64,
+        a.p_dma_buffer as u64,
+        a.dma_size as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
@@ -7740,6 +10932,74 @@ unsafe extern "system" fn dxgk_ddi_get_post_composition_caps(
         *w.add(1) = 0x3f80_0000;
         *w.add(2) = 0x3f80_0000;
     }
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_power_p_state(
+    _adapter: Pvoid,
+    component_index: u32,
+    requested_p_state: u32,
+) -> NtStatusRaw {
+    klog::record(
+        b"PPS",
+        component_index as u64,
+        requested_p_state as u64,
+        0,
+        0,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_set_power_component_f_state(
+    _adapter: Pvoid,
+    component_index: u32,
+    f_state: u32,
+) -> NtStatusRaw {
+    klog::record(b"PCFS", component_index as u64, f_state as u64, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_power_runtime_set_device_handle(
+    _adapter: Pvoid,
+    _po_device_handle: Pvoid,
+) -> NtStatusRaw {
+    klog::record(b"PRDH", 0, 0, 0, 0);
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_control_mode_behavior(
+    _adapter: Pvoid,
+    args: *mut DxgkArgControlModeBehavior,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"CMBH",
+        a.request.value as u64,
+        a.satisfied.value as u64,
+        a.not_satisfied.value as u64,
+        0,
+    );
+    NtStatus::SUCCESS.raw()
+}
+
+unsafe extern "system" fn dxgk_ddi_update_monitor_link_info(
+    _adapter: Pvoid,
+    args: *mut DxgkArgUpdateMonitorLinkInfo,
+) -> NtStatusRaw {
+    if args.is_null() {
+        return NtStatus::INVALID_PARAMETER.raw();
+    }
+    let a = unsafe { &*args };
+    klog::record(
+        b"UMLI",
+        a.video_present_target_id as u64,
+        a.monitor_link_info.usage_hints.value as u64,
+        a.monitor_link_info.capabilities.value as u64,
+        a.monitor_link_info.dithering_support.value as u64,
+    );
     NtStatus::SUCCESS.raw()
 }
 
